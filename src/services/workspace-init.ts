@@ -10,12 +10,15 @@ import * as path from 'path';
 //     .gitignore          // ignores memory/ by default
 //     eucodeIgnore        // user-defined globs the agent should skip
 //     eucode.json         // user-defined /commands
+//     mcp.json            // MCP servers (optional, created on demand)
+//     skills/             // project skills, <name>/SKILL.md (optional)
 //     memory/
 //       session_<id>.json // per-session persistent memory (gitignored)
 
 export const EUCODE_DIR = '.eucode';
 export const EUCODE_IGNORE_FILENAME = 'eucodeIgnore';
 export const EUCODE_COMMANDS_FILENAME = 'eucode.json';
+export const EUCODE_MCP_FILENAME = 'mcp.json';
 export const EUCODE_MEMORY_SUBDIR = 'memory';
 export const EUCODE_GITIGNORE_FILENAME = '.gitignore';
 

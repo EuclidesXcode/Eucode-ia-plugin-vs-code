@@ -22,6 +22,13 @@ export const PENDING_ACTION_PATTERNS = [
     /\brode\s+(o\s+|a\s+)?(comando|ferramenta|tool)\b/i,
     /\bcall\s+(the\s+)?(tool|function)\b/i, /\binvoke\s+(the\s+)?(tool|function)\b/i,
     /criando o arquivo/i, /escrevendo o arquivo/i, /refatorando/i,
+    /i will create/i, /i will write/i, /i will now/i, /i'll create/i, /i'll write/i,
+    /i will refactor/i, /i will fix/i, /i will update/i,
+];
+
+// Diz que ja fez. So e suspeito quando nenhuma ferramenta alterou algo na
+// tarefa; depois de um trabalho real, e a conclusao correta.
+const DONE_CLAIMS = [
     /criei o arquivo/i, /arquivo foi criado/i, /arquivo criado/i,
     /escrevi o arquivo/i, /gravei o arquivo/i,
     /criei o mock/i, /gerei o arquivo/i,
@@ -30,6 +37,12 @@ export const PENDING_ACTION_PATTERNS = [
     /eu executei/i, /executei os testes/i, /rodei os testes/i,
     /testes passaram/i, /testes foram executados/i,
     /atualizei o/i, /modifiquei o/i, /corrigi o/i,
+    /i have created/i, /i've created/i, /i have written/i, /file has been created/i,
+    /i removed/i, /i deleted/i, /i updated/i, /i modified/i,
+    /i ran the tests/i, /tests passed/i, /i executed/i,
+];
+
+const PUSH_CLAIMS = [
     // Alegacao de sucesso em push/upload pro GitHub sem chamada real de tool
     // — reproduzido com o modelo afirmando ter "subido o projeto" quando
     // run_git nem estava disponivel na rodada (nenhum tool call aconteceu).
@@ -38,16 +51,16 @@ export const PENDING_ACTION_PATTERNS = [
     /\bpubliquei\b[^.]{0,30}\b(projeto|c[oó]digo|reposit[oó]rio|repo|github)\b/i,
     /\bfiz\s+(o\s+)?push\b/i, /\bdei\s+push\b/i, /\bpush\s+conclu[ií]do\b/i,
     /\bi\s+(pushed|uploaded|published)\b/i,
-    /i will create/i, /i will write/i, /i will now/i, /i'll create/i, /i'll write/i,
-    /i have created/i, /i've created/i, /i have written/i, /file has been created/i,
-    /i will refactor/i, /i will fix/i, /i will update/i,
-    /i removed/i, /i deleted/i, /i updated/i, /i modified/i,
-    /i ran the tests/i, /tests passed/i, /i executed/i,
 ];
 
-export function detectsPendingAction(text: string, autoMode = false): boolean {
+/** O que as ferramentas de fato fizeram nesta tarefa. */
+export type WorkDone = { changed: boolean; published: boolean };
+
+export function detectsPendingAction(text: string, autoMode = false, done: WorkDone = { changed: false, published: false }): boolean {
     const toCheck = autoMode
         ? text
         : text.split('\n').filter(l => l.trim()).slice(-6).join(' ');
-    return PENDING_ACTION_PATTERNS.some(p => p.test(toCheck));
+    return PENDING_ACTION_PATTERNS.some(p => p.test(toCheck))
+        || (!done.changed && DONE_CLAIMS.some(p => p.test(toCheck)))
+        || (!done.published && PUSH_CLAIMS.some(p => p.test(toCheck)));
 }

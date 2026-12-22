@@ -33,7 +33,7 @@ var __importStar = (this && this.__importStar) || (function () {
     };
 })();
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.EUCODE_GITIGNORE_FILENAME = exports.EUCODE_MEMORY_SUBDIR = exports.EUCODE_COMMANDS_FILENAME = exports.EUCODE_IGNORE_FILENAME = exports.EUCODE_DIR = void 0;
+exports.EUCODE_GITIGNORE_FILENAME = exports.EUCODE_MEMORY_SUBDIR = exports.EUCODE_MCP_FILENAME = exports.EUCODE_COMMANDS_FILENAME = exports.EUCODE_IGNORE_FILENAME = exports.EUCODE_DIR = void 0;
 exports.getEucodeDir = getEucodeDir;
 exports.getEucodePath = getEucodePath;
 exports.ensureEucodeWorkspace = ensureEucodeWorkspace;
@@ -49,11 +49,14 @@ const path = __importStar(require("path"));
 //     .gitignore          // ignores memory/ by default
 //     eucodeIgnore        // user-defined globs the agent should skip
 //     eucode.json         // user-defined /commands
+//     mcp.json            // MCP servers (optional, created on demand)
+//     skills/             // project skills, <name>/SKILL.md (optional)
 //     memory/
 //       session_<id>.json // per-session persistent memory (gitignored)
 exports.EUCODE_DIR = '.eucode';
 exports.EUCODE_IGNORE_FILENAME = 'eucodeIgnore';
 exports.EUCODE_COMMANDS_FILENAME = 'eucode.json';
+exports.EUCODE_MCP_FILENAME = 'mcp.json';
 exports.EUCODE_MEMORY_SUBDIR = 'memory';
 exports.EUCODE_GITIGNORE_FILENAME = '.gitignore';
 const SAMPLE_IGNORE = `# Padroes que o agente Eucode IA deve ignorar (sintaxe gitignore-style)

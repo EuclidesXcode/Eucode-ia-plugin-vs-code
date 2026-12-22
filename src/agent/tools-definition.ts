@@ -111,7 +111,7 @@ export const runCommandTool = (command: string, cwd: string): EventEmitter => {
 export const TOOLS: ToolDefinition[] = [
     {
         name: 'list_directory',
-        description: 'Lists files and folders in a directory. Use to understand the project structure before taking any action.',
+        description: 'Lists files and folders in a directory, in the project or anywhere on the computer. Use to understand the structure before taking any action.',
         parameters: {
             type: 'object',
             properties: {
@@ -158,12 +158,12 @@ export const TOOLS: ToolDefinition[] = [
     },
     {
         name: 'search_in_workspace',
-        description: 'Searches for a term, function, class, or pattern across all project files. Uses ripgrep if available, falls back to grep. Returns file path, line number, and matching snippet.',
+        description: 'Searches file names and contents, ignoring case and accents. Covers every open project folder; pass dirPath to search any other folder on the computer.',
         parameters: {
             type: 'object',
             properties: {
                 query: { type: 'string', description: 'Term or pattern to search for.' },
-                dirPath: { type: 'string', description: 'Directory to search in. If omitted, searches from the workspace root.' },
+                dirPath: { type: 'string', description: 'Directory to search in. Absolute path. If omitted, searches all project folders.' },
             },
             required: ['query'],
         },
@@ -183,6 +183,7 @@ export const TOOLS: ToolDefinition[] = [
         parameters: {
             type: 'object',
             properties: {
+                intro: { type: 'string', description: 'One short sentence saying what you are about to do. Send it with the first list.' },
                 todos: {
                     type: 'array',
                     description: 'Full list of tasks.',

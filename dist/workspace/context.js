@@ -37,6 +37,7 @@ exports.collectWorkspaceContext = collectWorkspaceContext;
 exports.getDefaultCwd = getDefaultCwd;
 exports.collectDiagnostics = collectDiagnostics;
 const vscode = __importStar(require("vscode"));
+const os = __importStar(require("os"));
 const path = __importStar(require("path"));
 const constants_1 = require("../utils/constants");
 function collectWorkspaceContext() {
@@ -61,7 +62,7 @@ function collectWorkspaceContext() {
     const defaultRoot = validRoots[0] ?? roots[0] ?? '/tmp';
     let contextBlock = '';
     if (validRoots.length === 0) {
-        contextBlock = `# WORKSPACE\nNo project open in VS Code. Tell the user they need to open a project folder (File > Open Folder) before continuing.`;
+        contextBlock = `# WORKSPACE\nNo project open in VS Code. You can still work anywhere on the computer with absolute paths; ask the user for the folder if it is not clear.`;
     }
     else {
         contextBlock = `# WORKSPACE\nRoot folders: ${validRoots.join(', ')}\n`;
@@ -74,7 +75,7 @@ function collectWorkspaceContext() {
 }
 function getDefaultCwd(roots) {
     const valid = roots.filter(r => r !== '/' && r !== 'C:\\' && r.length > 3);
-    return valid[0] ?? roots[0] ?? '/tmp';
+    return valid[0] ?? roots[0] ?? os.homedir();
 }
 function collectDiagnostics() {
     const all = vscode.languages.getDiagnostics();

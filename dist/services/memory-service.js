@@ -39,6 +39,7 @@ exports.rememberApprovedCommand = rememberApprovedCommand;
 exports.rememberApprovedFile = rememberApprovedFile;
 exports.rememberDecision = rememberDecision;
 exports.detectAndRememberStack = detectAndRememberStack;
+exports.rememberLastTask = rememberLastTask;
 exports.buildMemorySummary = buildMemorySummary;
 exports.dumpMemoryAsJson = dumpMemoryAsJson;
 exports.deleteSessionMemory = deleteSessionMemory;
@@ -81,6 +82,7 @@ function loadSessionMemory(sessionId) {
             approvedCommands: Array.isArray(parsed.approvedCommands) ? parsed.approvedCommands : [],
             approvedFiles: Array.isArray(parsed.approvedFiles) ? parsed.approvedFiles : [],
             decisions: Array.isArray(parsed.decisions) ? parsed.decisions : [],
+            lastTask: typeof parsed.lastTask === 'string' ? parsed.lastTask : undefined,
         };
     }
     catch {
@@ -287,6 +289,14 @@ function detectAndRememberStack(sessionId) {
     };
     writeMemory(mem);
 }
+function rememberLastTask(sessionId, text) {
+    const mem = loadSessionMemory(sessionId);
+    if (mem.lastTask === text) {
+        return;
+    }
+    mem.lastTask = text;
+    writeMemory(mem);
+}
 // Returns a compact text summary suitable for injection into the system prompt.
 // Caps the size to keep token cost predictable.
 function buildMemorySummary(sessionId) {
@@ -314,8 +324,18 @@ function buildMemorySummary(sessionId) {
         recent.forEach(d => lines.push(`  - ${d.text}`));
     }
     if (mem.approvedCommands.length > 0) {
-        const recent = mem.approvedCommands.slice(-MAX_APPROVED_IN_SUMMARY);
-        lines.push(`Commands the user already approved for this session: ${recent.join(', ')}`);
+        const isPath = (c) => c.startsWith('path:');
+        const recent = mem.approvedCommands.filter(c => !isPath(c)).slice(-MAX_APPROVED_IN_SUMMARY);
+        if (recent.length > 0) {
+            lines.push(`Commands the user already approved for this session: ${recent.join(', ')}`);
+        }
+        const folders = mem.approvedCommands.filter(isPath).slice(-MAX_APPROVED_IN_SUMMARY).map(c => c === 'path:*' ? 'todo o computador' : c.slice(5));
+        if (folders.length > 0) {
+            lines.push(`Pastas fora do projeto ja liberadas: ${folders.join(', ')}`);
+        }
+    }
+    if (mem.lastTask) {
+        lines.push(`Ultima tarefa desta sessao (use se o pedido atual continuar dela):\n${mem.lastTask}`);
     }
     if (lines.length === 0) {
         return '';

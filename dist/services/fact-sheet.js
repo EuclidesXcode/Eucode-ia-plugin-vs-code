@@ -4,7 +4,7 @@
  * contexto do modelo.
  *
  * Problema que resolve: numa janela de ~2048 tokens, ler 2 arquivos ja enche o
- * contexto. A poda (pruneRoundToolMessages) descarta os pares tool antigos para
+ * contexto. A compactacao (task-context.ts) descarta os pares tool antigos para
  * caber — inclusive a leitura de um arquivo. O modelo pequeno entao ESQUECE o
  * que leu e re-le o mesmo arquivo, ate acabar os passos. (Sintoma confirmado em
  * uso real: "repetia a leitura do mesmo arquivo".)

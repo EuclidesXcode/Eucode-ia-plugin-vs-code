@@ -205,7 +205,7 @@ function isIndexableFile(root, absolutePath, relPath) {
     // hit, so files inside are never reached individually), but this is
     // called directly on a leaf file from a save/delete event, so an ignored
     // ancestor (e.g. "node_modules/dep.ts") has to be checked explicitly.
-    if (relPath.split(path.sep).some((segment) => constants_1.IGNORED_DIRS.has(segment))) {
+    if (relPath.split(/[\\/]/).some((segment) => constants_1.IGNORED_DIRS.has(segment))) {
         return false;
     }
     const name = path.basename(absolutePath);

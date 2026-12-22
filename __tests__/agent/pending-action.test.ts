@@ -45,4 +45,13 @@ describe('detectsPendingAction', () => {
     expect(detectsPendingAction('Publiquei o repositorio no GitHub.', true)).toBe(true);
     expect(detectsPendingAction('Fiz o push das alteracoes.', true)).toBe(true);
   });
+
+  // "Corrigi o bug" apos editar de verdade fazia o agente refazer a tarefa.
+  it('aceita a conclusao quando houve trabalho real, mas nao a de um push que nao aconteceu', () => {
+    const edited = { changed: true, published: false };
+    expect(detectsPendingAction('Corrigi o bug no parser.', true)).toBe(true);
+    expect(detectsPendingAction('Corrigi o bug no parser.', true, edited)).toBe(false);
+    expect(detectsPendingAction('Fiz o push das alteracoes.', true, edited)).toBe(true);
+    expect(detectsPendingAction('Agora vou corrigir o resto.', true, edited)).toBe(true);
+  });
 });
