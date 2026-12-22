@@ -446,7 +446,9 @@ export async function callAI(
     model: string,
     signal?: AbortSignal,
     onChunk?: (text: string) => void,
-    onLiveTelemetry?: (tokens: number, tokensPerSec: number, elapsedMs: number) => void
+    onLiveTelemetry?: (tokens: number, tokensPerSec: number, elapsedMs: number) => void,
+    // Pede resposta direta, sem raciocinio (LM Studio).
+    direct: boolean = false
 ): Promise<AIResponse> {
     const formattedTools = tools.map(t => ({
         type: 'function',
@@ -455,6 +457,7 @@ export async function callAI(
 
     // Lista vazia com tool_choice e recusada por alguns servidores.
     const toolFields = formattedTools.length > 0 ? { tools: formattedTools, tool_choice: 'auto' } : {};
+    const effort = direct ? { reasoning_effort: 'none' } : {};
 
     // Streaming state lifted to outer scope so the catch block can recover
     // any partial text that was already produced before the stream broke.
@@ -477,7 +480,7 @@ export async function callAI(
             let streamError: Error | null = null;
 
             await requestStream(endpoint, {
-                model, messages, ...toolFields, stream: true, stream_options: { include_usage: true },
+                model, messages, ...toolFields, ...effort, stream: true, stream_options: { include_usage: true },
             }, authHeaders, signal, (line) => {
                 if (!line.startsWith('data: ')) { return; }
                 const data = line.slice(6).trim();
@@ -549,7 +552,7 @@ export async function callAI(
         } else {
             // ── Non-streaming path (fallback) ──
             const data = await request(endpoint, 'POST', {
-                model, messages, ...toolFields,
+                model, messages, ...toolFields, ...effort,
             }, authHeaders, 600000, signal) as any;
 
             const message = data?.choices?.[0]?.message;
@@ -569,6 +572,10 @@ export async function callAI(
             return { responseText: '__ABORTED__' };
         }
         const rawMessage = describeError(error);
+        // Modelo ou versao que nao aceita desligar o raciocinio.
+        if (direct && !textAcc && /reasoning/i.test(rawMessage)) {
+            return callAI(endpoint, authHeaders, messages, tools, model, signal, onChunk, onLiveTelemetry);
+        }
         const { reason, userMessage } = classifyApiError(rawMessage);
         console.error('[API] Falha ao chamar o LLM:', { reason, rawMessage, partialLen: textAcc.length });
         return {

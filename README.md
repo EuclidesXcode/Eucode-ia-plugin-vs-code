@@ -40,7 +40,7 @@ A ideia e simples: a IA local executa o trabalho principal (~70%) e a IA paga en
 2. **Verificacao apos escrita/edicao** — verificacao deterministica (V1) confere no disco se o arquivo foi realmente criado. Verificacao semantica (V2) so quando ha milestones (build verde, por exemplo).
 3. **Recuperacao de erro de comando** — se o local falhar 3+ vezes ao corrigir um erro de build/test, o pago analisa o stack trace e propoe correcao especifica.
 4. **Recuperacao de erro de sintaxe persistente** — TypeScript errors via `get_diagnostics` que o local nao resolveu sozinho.
-5. **Local travou** — `[AUTO PAUSADO]`, modelo descrevendo sem agir, etc. Antes de desistir, consulta o pago para um plano de saida.
+5. **Local travou** — modelo descrevendo sem agir, etc. Antes de desistir, consulta o pago para um plano de saida.
 
 ### Provedores de suporte suportados
 
@@ -527,6 +527,8 @@ Alteracoes fora do projeto sempre mostram o diff para aprovar, mesmo em AUTO. Ar
 ### Tarefas grandes e janela de contexto
 
 Quando a conversa se aproxima do limite do modelo, as etapas antigas viram um resumo e o agente continua. Os seus pedidos e a lista de tarefas ficam sempre no contexto, e a saida completa das ferramentas pode ser consultada de novo durante a tarefa.
+
+A tarefa segue sozinha ate terminar, sem clique. Se ela deixar de avancar mesmo depois de mudar de estrategia, o agente para e diz o que concluiu e o que falta. Fora do modo AUTO, alteracoes e comandos ainda esperam a sua aprovacao; para um trabalho sem interacao, use o AUTO.
 
 Se resumir nao bastar, a conversa recomeca com o contexto base: o seu pedido, a lista de tarefas, os fatos descobertos e o que ja foi feito.
 

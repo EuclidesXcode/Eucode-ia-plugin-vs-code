@@ -105,6 +105,9 @@ function parseTodos(raw) {
     }
     return todos;
 }
+// "Posso continuar com o proximo item?": pede licenca, nao informacao.
+const ASKS_TO_GO_ON = /\b(posso|devo|podemos|quer que eu|deseja que eu|gostaria que eu|gostaria de|deseja|quer)\b[^?]{0,60}\b(continu\w*|pross\w*|segu(ir|imos|irmos|indo)|avan[cç]\w*|pr[oó]xim[oa])\b[^?]*\?\s*$/i;
+const MAX_TODO_REMINDERS = 3;
 // Vale oferecer o CLI? So em trabalho grande, ou quando o usuario pede por ele.
 const wantsHelper = (task) => /\b(claude|codex|cli|refor[cç]o)\b/i.test(task)
     || /\b(refator\w*|migr(ar?|e|a[cç][aã]o)|reescrev\w*|arquitetura|do zero)\b/i.test(task)
@@ -315,6 +318,10 @@ pages = null) {
                 return `[ERROR] edit_file needs a non-empty old_string when the file already exists. To replace specific text: provide the exact existing text in old_string. To rewrite the entire file: use write_local_file instead. To append: use old_string with the last existing line and put that line + new content in new_string.`;
             }
             const after = before ? before.replace(oldString, newString) : newString;
+            // Nao vai se aplicar: devolve o erro ao modelo sem parar para o usuario aprovar.
+            if (before !== null && before.split(oldString).length !== 2) {
+                return (0, file_tools_1.editLocalFile)(filePath, oldString, newString, cwd);
+            }
             if (autoMode && !isOutside(filePath)) {
                 onStatus(`Editando: ${path.basename(filePath)}`);
                 const editResult = (0, file_tools_1.editLocalFile)(filePath, oldString, newString, cwd);
@@ -883,6 +890,13 @@ options = {}) {
     });
     let brokenCalls = 0;
     let serverFailures = 0; // seguidas
+    let responded = false; // o modelo ja respondeu nesta tarefa
+    const RETRY_WAITS = [1500, 6000, 15000, 30000, 60000, 60000];
+    const pause = (ms) => new Promise(resolve => {
+        const end = () => { clearTimeout(timer); signal?.removeEventListener('abort', end); resolve(); };
+        const timer = setTimeout(end, ms);
+        signal?.addEventListener('abort', end);
+    });
     let checkWindow = !!options.windowUnknown;
     // O servidor carregou (ou recarregou) o modelo: a janela pode ser outra.
     const syncWindow = async () => {
@@ -937,7 +951,7 @@ options = {}) {
     };
     // Resposta final guardada enquanto o modelo acerta a lista.
     let heldAnswer = null;
-    let todoReminded = false;
+    let todoReminders = 0; // cobrancas seguidas, sem avanco entre elas
     const workDone = { changed: false, published: false };
     const refreshSystemWithFacts = () => {
         const facts = factSheet.build();
@@ -998,6 +1012,11 @@ options = {}) {
         const how = now && browser && verification.touchedPage && /valid|confer|test|naveg|verific|tela/i.test(now.content) ? ` Para isso chame ${page_check_1.CHECK_PAGE}.` : '';
         todos = list;
         stepsSinceTodo = 0;
+        const finished = list.filter(t => t.status === 'completed').length;
+        if (finished > mostDone) {
+            mostDone = finished;
+            advanced();
+        }
         onTodoUpdate(list, intro);
         if (!now) {
             return '[OK] Todos os itens concluidos.';
@@ -1058,6 +1077,7 @@ options = {}) {
             counters.lastBuildPassed = false;
             r.files.forEach(f => { factSheet.recordWrite(shortPath(f)); verification.fileChanged(f); });
             r.files.slice(0, 5).forEach(f => onFileTouched?.(f));
+            advanced();
         }
         const changed = r.files.length > 0 ? `\nArquivos alterados: ${r.files.map(shortPath).join(', ')}` : '\nNenhum arquivo alterado.';
         if (r.error) {
@@ -1238,12 +1258,27 @@ options = {}) {
     let step = 0;
     let emptyResponseStreak = 0;
     let pendingActionStreak = 0;
-    // Auto-continuação: em modo AUTO o usuário não quer clicar "continuar" a
-    // cada parada branda (contexto cheio / limite de passos). O loop retoma
-    // sozinho do checkpoint até MAX_AUTO_CONTINUES vezes; só então devolve o
-    // botão para clique manual — teto que evita loop infinito queimando recursos.
-    const MAX_AUTO_CONTINUES = 3;
-    let autoContinueCount = 0;
+    // ── Continuidade sem clique ───────────────────────────────────────
+    // Contexto cheio ou limite de passos nao encerram a tarefa: ela segue sozinha
+    // enquanto avancar. O que encerra e ficar parada: rodadas seguidas sem item
+    // concluido, arquivo novo ou comando novo que passou. Edicoes repetidas no
+    // mesmo arquivo contam pela metade, para nao girar para sempre.
+    const MAX_STALL = 3;
+    let stall = 0;
+    let roundAdvanced = false;
+    let roundEdited = false;
+    let mostDone = 0; // maximo de itens concluidos ate agora
+    const achieved = new Set();
+    function advanced() {
+        roundAdvanced = true;
+        stall = 0;
+        todoReminders = 0;
+    }
+    /** Conta como avanco so na primeira vez. */
+    const achieve = (what) => { if (!achieved.has(what)) {
+        achieved.add(what);
+        advanced();
+    } };
     // Quando o agente atinge um limite (passos ou respostas vazias) sem concluir,
     // salva um resumo do progresso na memoria da sessao. Assim, ao continuar, o
     // proximo turno recebe esse contexto (via buildMemorySummary) e retoma de
@@ -1280,7 +1315,7 @@ options = {}) {
             const msgs = [{ role: 'system', content: system }, { role: 'user', content: user }];
             const r = provider === 'anthropic' && anthropicApiKey
                 ? await (0, api_client_1.callAnthropicAI)(anthropicApiKey, msgs, [], model, ctl.signal)
-                : await (0, api_client_1.callAI)(endpoint, authHeaders, msgs, [], model, ctl.signal);
+                : await (0, api_client_1.callAI)(endpoint, authHeaders, msgs, [], model, ctl.signal, undefined, undefined, provider === 'lmstudio');
             return r.responseText && !r.responseText.startsWith('__') ? r.responseText : null;
         }
         finally {
@@ -1387,44 +1422,57 @@ options = {}) {
             (0, memory_service_1.rememberDecision)(sessionId, note, 'agent');
         }
         catch { /* noop */ }
-        onStatus('Progresso salvo na memoria — posso continuar de onde parei.');
     };
-    // Trata uma parada BRANDA (contexto cheio ou limite de passos). Em modo
-    // AUTO, retoma a tarefa sozinho do checkpoint enquanto houver orçamento de
-    // auto-continuação. Retorna:
-    //   - null  → a execução deve CONTINUAR (o while segue); o estado foi
-    //             resetado e uma mensagem de continuação foi injetada.
-    //   - string→ texto final a ser retornado ao usuário (com [CONTINUE_BUTTON]
-    //             em AUTO já sem orçamento, ou texto puro fora do AUTO).
-    const handleSoftStop = async (reason, manualText) => {
+    // Parada branda (contexto cheio, limite de passos ou modelo travado): salva o
+    // contexto base e retoma sozinho a partir dele, em qualquer modo. Devolve null
+    // quando a execucao deve continuar, ou o texto final quando a tarefa parou de
+    // avancar mesmo depois de mudar de estrategia.
+    const handleSoftStop = async (reason, freshContext) => {
         if (injectedMessages.length > 0) {
             step = 0;
             return null;
         } // ha mensagem nova para atender
-        persistProgressCheckpoint(reason);
-        if (effectiveAutoMode && autoContinueCount < MAX_AUTO_CONTINUES) {
-            autoContinueCount++;
-            onStatus(`AUTO: retomando sozinho do checkpoint (${autoContinueCount}/${MAX_AUTO_CONTINUES})...`);
-            // Reseta os contadores de parada e poda o contexto para liberar a
-            // janela, igual ao que o clique manual provocaria — mas sem clique.
-            emptyResponseStreak = 0;
-            pendingActionStreak = 0;
-            step = 0;
-            await compactContext(true);
-            roundMessages.push({
-                role: 'user',
-                content: 'Continue a tarefa de onde parou. Voce nao terminou — execute as proximas etapas ate o build passar com sucesso. Nao refaca o que ja foi feito.',
-            });
-            lastToolName = '';
+        if (chatMode) {
+            emitTelemetry();
+            return 'O modelo nao conseguiu responder. Tente de novo ou reformule a pergunta.';
+        }
+        if (!roundAdvanced) {
+            stall += roundEdited ? 0.5 : 1;
+        }
+        const stuck = !roundAdvanced;
+        roundAdvanced = roundEdited = false;
+        emptyResponseStreak = pendingActionStreak = step = 0;
+        const open = todos.filter(t => t.status !== 'completed');
+        if (stall >= MAX_STALL) {
+            persistProgressCheckpoint(reason);
+            emitTelemetry();
+            const done = todos.filter(t => t.status === 'completed');
+            return [
+                `⚠ Parei porque a tarefa deixou de avancar, mesmo mudando de estrategia (${reason}).`,
+                done.length > 0 ? `**Concluido:** ${done.map(t => t.content).join('; ')}` : '',
+                open.length > 0 ? `**Falta:** ${open.map(t => t.content).join('; ')}` : '',
+                counters.lastCommandFailed && counters.lastErrorSummary ? `**Ultimo erro:** ${counters.lastErrorSummary}` : '',
+                'O progresso esta salvo.',
+            ].filter(Boolean).join('\n\n') + '\n\n[CONTINUE_BUTTON]';
+        }
+        onStatus(`Continuando sozinho a partir do contexto salvo (${reason})...`);
+        toolCallSignatures.clear();
+        lastToolName = '';
+        if (stuck && await rescue(`parou de avancar: ${reason}`)) {
             return null;
         }
-        emitTelemetry();
-        if (effectiveAutoMode) {
-            // Esgotou o teto de auto-continuação — devolve o botão para o usuário.
-            return `${manualText}\n\n[CONTINUE_BUTTON]`;
+        // Sem avanco, o proprio historico pode estar prendendo o modelo.
+        if (freshContext || stuck) {
+            await restart();
         }
-        // Fora do AUTO o comportamento original: oferece o botão de continuar.
-        return `${manualText}\n\n[CONTINUE_BUTTON]`;
+        else {
+            persistProgressCheckpoint(reason);
+        }
+        const now = open[0] ? ` Item atual: "${open[0].content}".` : '';
+        roundMessages.push({ role: 'user', content: stuck
+                ? `[CONTINUACAO AUTOMATICA] As ultimas tentativas nao avancaram.${now} Mude de estrategia: um passo menor, outra ferramenta ou o arquivo inteiro com write_local_file.${stall >= 2 && open.length > 1 ? ` Se este item continuar travado, passe para "${open[1].content}" e diga o motivo na resposta final.` : ''} Pense pouco e chame uma ferramenta agora.`
+                : `[CONTINUACAO AUTOMATICA] A tarefa ainda nao terminou.${now} Continue de onde parou, sem refazer o que ja foi feito e sem pedir confirmacao.` });
+        return null;
     };
     // Tracks repeated identical tool calls (tool name + args). If the model
     // keeps calling the same thing, we nudge it to do something else.
@@ -1633,9 +1681,8 @@ Output a NUMBERED list of 3-7 short steps. STRICT format rules:
         && /\bhttp\.server\b|\b(http-server|live-server)\b|\bnpx (-y |--yes )?serve\b/i.test(String(args.command ?? ''))
         && !/\b(servidor|server|localhost|sob[ae]r?|sub[ai]r?|rod[ae]r?)\b/i.test(taskText)
         ? `[NAO EXECUTADO] Nao precisa de servidor. Chame ${page_check_1.CHECK_PAGE} com url "${verification.staticPage}" e, em script, o clique ou preenchimento a testar.` : null;
-    // Loop externo: permite que o limite de passos seja "rearmado" pela
-    // auto-continuação em modo AUTO (handleSoftStop reseta step=0). Sem AUTO,
-    // ou esgotado o teto, sai com o texto final.
+    // Loop externo: rearma o limite de passos na continuacao automatica
+    // (handleSoftStop zera step). So sai com o texto final.
     autoContinueLoop: while (true) {
         while (++step <= maxSteps) {
             if (signal?.aborted) {
@@ -1661,7 +1708,7 @@ Output a NUMBERED list of 3-7 short steps. STRICT format rules:
                 }
                 roundMessages.push(taskCtx.pin(added));
                 heldAnswer = null;
-                todoReminded = false;
+                todoReminders = 0;
                 taskText += `\n${combined}`;
                 lastToolName = '';
                 // Instrucao nova: folego novo, e repetir uma acao volta a ser valido.
@@ -1706,7 +1753,7 @@ Output a NUMBERED list of 3-7 short steps. STRICT format rules:
                 : undefined;
             const result = provider === 'anthropic' && anthropicApiKey
                 ? await (0, api_client_1.callAnthropicAI)(anthropicApiKey, withImages(roundMessages), activeTools, model, signal, onChunk, onLiveTelemetry)
-                : await (0, api_client_1.callAI)(endpoint, authHeaders, withImages(roundMessages), activeTools, model, signal, onChunk, onLiveTelemetry);
+                : await (0, api_client_1.callAI)(endpoint, authHeaders, withImages(roundMessages), activeTools, model, signal, onChunk, onLiveTelemetry, provider === 'lmstudio' && emptyResponseStreak > 0);
             // If the model called a tool, the streamed text was reasoning/preamble —
             // tell the UI to discard it so the bubble doesn't show stale content.
             if (result.toolCall && streamedSoFar) {
@@ -1732,14 +1779,18 @@ Output a NUMBERED list of 3-7 short steps. STRICT format rules:
                 }
                 // Falta momentanea de memoria no servidor local, comum com imagem.
                 // Nada foi executado neste passo: repetir e seguro.
-                if (result.errorReason === 'server_error' && serverFailures < 2) {
+                // Com a tarefa ja andando, vale esperar mais: o LM Studio leva um tempo
+                // para recarregar o modelo, e desistir jogaria o trabalho para o usuario.
+                const passing = result.errorReason === 'server_error'
+                    || responded && ['connection', 'timeout', 'rate_limit'].includes(result.errorReason ?? '');
+                if (passing && serverFailures < (responded && !chatMode ? RETRY_WAITS.length : 2)) {
                     serverFailures++;
                     checkWindow = true;
                     if (streamedSoFar) {
                         onStreamChunk?.('\x00DISCARD');
                     }
                     onStatus('O modelo falhou ao responder, tentando de novo...');
-                    await new Promise(r => setTimeout(r, serverFailures === 1 ? 1500 : 6000));
+                    await pause(RETRY_WAITS[serverFailures - 1]);
                     step--;
                     continue;
                 }
@@ -1756,6 +1807,7 @@ Output a NUMBERED list of 3-7 short steps. STRICT format rules:
                 return `⚠ ${detail}`;
             }
             serverFailures = 0;
+            responded = true;
             overflowRetries = 0;
             if (checkWindow) {
                 await syncWindow();
@@ -1868,6 +1920,15 @@ Output a NUMBERED list of 3-7 short steps. STRICT format rules:
                     }
                     if (git || mcpTools.some(t => t.definition.name === name) || (name === 'run_command' && /push|publish|upload|deploy|\bgh\b/i.test(String(args.command)))) {
                         workDone.published = true;
+                    }
+                }
+                if (!/^\[?(ERRO|ERROR|CANCELLED|BLOCKED|FAILED|RUNTIME ERROR|NAO EXECUTADO|REQUIRED|WARNING|TELA COM)/i.test(toolOutput)) {
+                    if (name === 'write_local_file' || name === 'edit_file') {
+                        roundEdited = true;
+                        achieve(`file:${access.resolve(String(args.filePath || ''), defaultCwd)}`);
+                    }
+                    else if (name === 'read_local_file' || !READ_ONLY_TOOLS.has(name) || name === page_check_1.CHECK_PAGE) {
+                        achieve(sig);
                     }
                 }
                 if (heldAnswer !== null) {
@@ -1999,10 +2060,7 @@ Output a NUMBERED list of 3-7 short steps. STRICT format rules:
                     emptyResponseStreak++;
                     onStatus(`Modelo retornou vazio — recarregando contexto (tentativa ${emptyResponseStreak}/3)`);
                     if (emptyResponseStreak >= 3) {
-                        // Parada branda: contexto do modelo encheu. Em AUTO o loop
-                        // retoma sozinho do checkpoint (handleSoftStop); só devolve o
-                        // botão quando esgota o teto de auto-continuação ou fora do AUTO.
-                        const outcome = await handleSoftStop('o modelo ficou sem contexto', 'A tarefa e longa e o contexto do modelo encheu. Salvei o progresso ate aqui na memoria. Clique para continuar de onde parei.');
+                        const outcome = await handleSoftStop('o modelo ficou sem resposta', true);
                         if (outcome === null) {
                             continue;
                         }
@@ -2011,9 +2069,10 @@ Output a NUMBERED list of 3-7 short steps. STRICT format rules:
                     await compactContext(true);
                     roundMessages.push({
                         role: 'user',
+                        // Vazio costuma ser o modelo gastando a janela inteira raciocinando.
                         content: step <= 1
                             ? userPrompt
-                            : 'Continue a tarefa de onde parou.',
+                            : 'Sua resposta veio vazia. Continue a tarefa de onde parou: pense pouco e chame agora a proxima ferramenta.',
                     });
                     lastToolName = '';
                     continue;
@@ -2088,18 +2147,19 @@ Output a NUMBERED list of 3-7 short steps. STRICT format rules:
                         }
                     }
                     if (pendingActionStreak >= HARD_CAP_AUTO) {
-                        // Hard cap to avoid eternal loop. Surface what happened
-                        // so the user knows the agent gave up and why.
-                        pendingActionStreak = 0;
-                        emitTelemetry();
+                        // Insistir igual nao adianta: recomeca do contexto base.
                         const reason = dumpedInsteadOfWriting
-                            ? 'O modelo escreveu codigo no chat em vez de salvar via tool — possivelmente o modelo local nao esta seguindo o protocolo de tool calling.'
+                            ? 'o modelo escreveu codigo no chat em vez de salvar via tool'
                             : lastCommandFailed
-                                ? 'O ultimo comando falhou e o agente nao conseguiu corrigir apos varias tentativas.'
+                                ? 'o ultimo comando falhou e o agente nao conseguiu corrigir apos varias tentativas'
                                 : !counters.lastBuildPassed && counters.filesWritten > 0
-                                    ? 'O build ainda nao passou apos varias tentativas.'
-                                    : 'O modelo descreveu acoes mas nao executou.';
-                        return `[AUTO PAUSADO] ${reason}\n\nUltima resposta do modelo:\n${text}\n\n[CONTINUE_BUTTON]`;
+                                    ? 'o build ainda nao passou apos varias tentativas'
+                                    : 'o modelo descreveu acoes mas nao executou';
+                        const outcome = await handleSoftStop(reason, true);
+                        if (outcome === null) {
+                            continue;
+                        }
+                        return outcome;
                     }
                     // Fonte ÚNICA de nudge: o ExecutionGuardService decide qual
                     // correção injetar (PT-BR, curta, colaborativa). Antes havia um
@@ -2187,27 +2247,33 @@ Output a NUMBERED list of 3-7 short steps. STRICT format rules:
                     continue;
                 }
                 const verifyNote = options.verify && !asksUser ? verification.note() : '';
-                if (heldAnswer !== null) {
+                // Encerrou com itens em aberto: ou falta trabalho, ou falta marcar.
+                // Uma pergunta de verdade encerra a rodada; "posso continuar?" nao.
+                const open = todos.filter(t => t.status !== 'completed');
+                const asksToGoOn = asksUser && open.length > 0 && ASKS_TO_GO_ON.test(text.slice(-300));
+                if (open.length > 0 && todoReminders < MAX_TODO_REMINDERS && (!asksUser || asksToGoOn)) {
+                    todoReminders++;
                     // So comentou a lista: a resposta de verdade e a anterior.
+                    if (!asksToGoOn) {
+                        heldAnswer ?? (heldAnswer = text + verifyNote);
+                    }
+                    if (streamedSoFar) {
+                        onStreamChunk?.('\x00DISCARD');
+                    }
+                    const names = open.map(t => t.content).join('; ');
+                    roundMessages.push({ role: 'assistant', content: text });
+                    roundMessages.push({ role: 'user', content: asksToGoOn
+                            ? `Sim, continue ate concluir todos os itens, sem pedir confirmacao. Faltam: ${names}.`
+                            : `A lista de tarefas ainda tem itens em aberto: ${names}. Se algum nao foi feito, faca agora. Se ja fez todos, chame todo_update marcando-os como completed.` });
+                    continue;
+                }
+                if (heldAnswer !== null) {
                     if (streamedSoFar) {
                         onStreamChunk?.('\x00DISCARD');
                     }
                     saveTaskState();
                     emitTelemetry();
-                    return heldAnswer;
-                }
-                // Encerrou com itens em aberto: ou falta trabalho, ou falta marcar.
-                // Uma pergunta ao usuario encerra a rodada normalmente.
-                const open = todos.filter(t => t.status !== 'completed');
-                if (open.length > 0 && !todoReminded && !asksUser) {
-                    todoReminded = true;
-                    heldAnswer = text + verifyNote;
-                    if (streamedSoFar) {
-                        onStreamChunk?.('\x00DISCARD');
-                    }
-                    roundMessages.push({ role: 'assistant', content: text });
-                    roundMessages.push({ role: 'user', content: `A lista de tarefas ainda tem itens em aberto: ${open.map(t => t.content).join('; ')}. Se algum nao foi feito, faca agora. Se ja fez todos, chame todo_update marcando-os como completed.` });
-                    continue;
+                    return `${heldAnswer}\n\n⚠ Itens que ficaram em aberto na lista: ${open.map(t => t.content).join('; ')}.`;
                 }
                 saveTaskState();
                 emitTelemetry();
@@ -2220,10 +2286,8 @@ Output a NUMBERED list of 3-7 short steps. STRICT format rules:
                 return 'Resposta inesperada do modelo. Tente novamente.';
             }
         }
-        // Atingiu o limite de passos sem concluir. Parada branda: em AUTO o loop
-        // se rearma sozinho (handleSoftStop reseta step=0 e re-injeta continuação),
-        // voltando ao topo do loop externo. Fora do AUTO ou esgotado o teto, retorna.
-        const outcome = await handleSoftStop('limite de passos atingido', 'Cheguei ao limite de passos desta rodada, mas salvei o progresso na memoria. Clique para continuar a tarefa de onde parei.');
+        // Fim da rodada sem concluir: segue sozinho enquanto a tarefa avancar.
+        const outcome = await handleSoftStop('limite de passos da rodada', false);
         if (outcome === null) {
             continue autoContinueLoop;
         }

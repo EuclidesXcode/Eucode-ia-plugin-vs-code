@@ -886,7 +886,7 @@ class EucodeViewProvider {
                 this._injectMessage = null;
                 webviewView.webview.postMessage({ command: 'agent_running', running: false });
                 if (response && !response.startsWith('[INTERROMPIDO]')) {
-                    notifyUser('Tarefa concluida', ['Abrir chat']);
+                    notifyUser(response.includes('[CONTINUE_BUTTON]') ? 'A tarefa parou de avancar' : 'Tarefa concluida', ['Abrir chat']);
                 }
                 // [CONTINUE_BUTTON] e um sentinel de UI (o webview usa pra desenhar o
                 // botao "Continuar") sem NENHUM significado para o modelo. Ele nunca

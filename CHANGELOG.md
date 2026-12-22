@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.4.0
+
+- **NOVO: a tarefa continua sozinha ate terminar** — contexto cheio ou limite de passos nao param mais o trabalho nem pedem clique, em qualquer modo. O agente salva o contexto base, recomeca a partir dele e segue enquanto houver avanco
+- **Trabalho travado muda de estrategia** — sem avanco, ele recomeca com o contexto limpo, aciona o apoio do Claude Code ou do Codex quando disponivel e tenta passos menores. So para depois de rodadas seguidas sem avancar, dizendo o que concluiu e o que falta
+- **Nao encerra com itens em aberto** — a lista e cobrada ate ser concluida, e "posso continuar?" recebe "sim" sozinho. Perguntas de verdade continuam chegando a voce
+- **Resumos mais rapidos no LM Studio** — os resumos do contexto sao pedidos sem raciocinio. O mesmo vale depois de uma resposta vazia, que costuma ser o modelo gastando a janela pensando
+- **Espera o modelo voltar** — se o LM Studio cair no meio da tarefa, o agente tenta de novo por cerca de 3 minutos antes de desistir
+- **Correcao: aprovacao a toa** — uma edicao que nao se aplica ao arquivo volta para o modelo, sem parar a tarefa para voce aprovar
+
 ## 1.3.0
 
 - **Correcao: "A conversa excedeu o limite de tokens"** — com janela pequena, as instrucoes, ferramentas, erros do editor e historico ja quase enchiam o contexto, e so as etapas da tarefa eram resumidas. Agora o pedido e ajustado antes de cada envio: sai primeiro o que ajuda menos, e a sua mensagem nunca e descartada. Se o servidor recusar, o agente le o tamanho real na resposta, ajusta e tenta de novo

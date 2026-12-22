@@ -20,6 +20,7 @@ describe('continuidade, contexto e acesso ao computador', () => {
 
     beforeAll(async () => {
         server = http.createServer((req, res) => {
+            if (req.method === 'GET') { res.statusCode = 404; res.end('{}'); return; } // consulta da janela
             const chunks: Buffer[] = [];
             req.on('data', c => chunks.push(c));
             req.on('end', () => {
@@ -141,17 +142,95 @@ describe('continuidade, contexto e acesso ao computador', () => {
         expect(r.confirm).not.toHaveBeenCalled();
     });
 
-    it('lista com itens abertos: lembra uma vez e entrega a resposta original, sem trocar por um comentario', async () => {
+    it('lista com itens abertos: cobra e entrega a resposta original, sem trocar por um comentario', async () => {
         const list = (a: string, b: string) => call('todo_update', { intro: 'Vou ler e corrigir.', todos: [{ content: 'Ler', status: a }, { content: 'Corrigir', status: b }] });
         for (const last of [list('completed', 'completed'), text('Lista ok.')]) {
             requests = [];
-            reply = (_b, n) => [list('completed', 'in_progress'), text('O calculo esta certo agora.'), last][n - 1];
+            reply = (_b, n) => [list('completed', 'in_progress'), text('O calculo esta certo agora.')][n - 1] ?? last;
             const r = run('leia e corrija');
-            expect(await r.done).toBe('O calculo esta certo agora.');
-            expect(requests).toHaveLength(3);
+            const out = await r.done;
+            expect(out.startsWith('O calculo esta certo agora.')).toBe(true);
+            expect(out.includes('Itens que ficaram em aberto na lista: Corrigir')).toBe(requests.length > 3);
+            expect(requests).toHaveLength(last === undefined || JSON.stringify(last).includes('Lista ok') ? 5 : 3);
             expect(requests[1].messages[0].content).toContain('[>] Corrigir');
             expect(all(2)).toContain('itens em aberto: Corrigir');
         }
+    });
+
+    describe('continua sozinho ate concluir, sem clique', () => {
+        const todo = (...done: number[]) => call('todo_update', { todos: ['A', 'B', 'C'].map((content, i) => ({ content, status: done.includes(i) ? 'completed' : 'pending' })) });
+        const write = (name: string, content = 'x') => call('write_local_file', { filePath: path.join(project, name), content });
+
+        it('passa do limite de passos varias vezes enquanto avanca', async () => {
+            // 260 passos fora do AUTO: antes parava no 50 com o botao.
+            reply = (b, n) => !b.tools ? text('RESUMO') : n === 1 ? todo() : n <= 260 ? write(`f${n}.txt`) : n === 261 ? todo(0, 1, 2) : text('Tudo pronto.');
+            const r = run('crie os arquivos', { budget: 200000 });
+            expect(await r.done).toBe('Tudo pronto.');
+            expect(r.status.filter(s => s.startsWith('Continuando sozinho')).length).toBeGreaterThanOrEqual(5);
+        }, 60000);
+
+        it('respostas vazias: reinicia do contexto base e termina', async () => {
+            let n = 0;
+            reply = b => { if (!b.tools) { return text('RESUMO'); } n++; return n === 1 ? todo() : n === 2 ? write('a.txt') : n <= 5 ? text('') : n === 6 ? todo(0, 1, 2) : text('Pronto.'); };
+            const r = run('faca A, B e C');
+            expect(await r.done).toBe('Pronto.');
+            const resumed = JSON.stringify(requests.filter(q => q.tools)[5].messages);
+            // Depois de uma vazia, pede resposta direta em vez de raciocinar de novo.
+            expect(requests.filter(q => q.tools).slice(0, 5).map(q => q.reasoning_effort)).toEqual([undefined, undefined, undefined, 'none', 'none']);
+            for (const part of ['faca A, B e C', '[CONTINUACAO AUTOMATICA]', '[>] A', 'a.txt']) { expect(resumed).toContain(part); }
+        });
+
+        it('nao encerra com itens abertos nem quando pede licenca para seguir', async () => {
+            reply = (_b, n) => [todo(), write('a.txt'), todo(0), text('Fiz o A. Posso continuar com o proximo item?'), write('b.txt'), text('Fiz o B.'), write('c.txt'), text('Fiz tudo.'), todo(0, 1, 2)][n - 1];
+            expect(await run('faca A, B e C').done).toBe('Fiz tudo.');
+            expect(all(4)).toContain('Sim, continue ate concluir');
+            expect(['a', 'b', 'c'].every(f => fs.existsSync(path.join(project, f + '.txt')))).toBe(true);
+        });
+
+        it('pergunta de verdade ainda encerra a rodada', async () => {
+            reply = (_b, n) => [todo(), text('Qual banco de dados devo usar?')][n - 1];
+            expect(await run('faca').done).toBe('Qual banco de dados devo usar?');
+        });
+
+        it('sem avanco nenhum: muda de estrategia e so entao para, dizendo o que falta', async () => {
+            reply = (b, n) => !b.tools ? text('RESUMO') : n === 1 ? todo(0) : text('');
+            const out = await run('faca A, B e C').done;
+            expect(out).toContain('deixou de avancar');
+            expect(out).toContain('**Concluido:** A');
+            expect(out).toContain('**Falta:** B; C');
+            const sent = JSON.stringify(requests.map(q => q.messages));
+            expect(sent).toContain('Mude de estrategia');
+            expect(sent).toContain('passe para \\"C\\"');
+            expect(requests.length).toBeLessThan(30);
+        });
+
+        it('repetir a mesma acao nao conta como avanco', async () => {
+            reply = b => !b.tools ? text('RESUMO') : write('a.txt', 'igual');
+            const r = run('faca');
+            expect(await r.done).toContain('deixou de avancar');
+        }, 60000);
+
+        it('edicao que nao se aplica volta para o modelo sem pedir aprovacao', async () => {
+            fs.writeFileSync(path.join(project, 'a.txt'), 'um\num\n');
+            const edit = (old_string: string) => call('edit_file', { filePath: path.join(project, 'a.txt'), old_string, new_string: 'z' });
+            reply = (_b, n) => [edit('nao existe'), edit('um'), edit('um\num')][n - 1] ?? text('Ok?');
+            const r = run('edite');
+            await r.done;
+            expect(r.write).toHaveBeenCalledTimes(1);
+            expect(all(1)).toContain('old_string not found');
+            expect(all(2)).toContain('appears 2 times');
+            expect(fs.readFileSync(path.join(project, 'a.txt'), 'utf8')).toBe('z\n');
+        });
+
+        it('servidor que nao aceita desligar o raciocinio: repete sem o campo', async () => {
+            reply = (b, n) => b.reasoning_effort ? { status: 400, error: { message: 'unsupported reasoning_effort' } } : n === 1 ? text('') : text('Certo?');
+            expect(await run('faca').done).toBe('Certo?');
+        });
+
+        it('modelo fora do ar no meio da tarefa: espera e segue', async () => {
+            reply = (_b, n) => n === 1 ? call('list_directory', { dirPath: project }) : n <= 3 ? { status: 503, error: { message: '503 service unavailable' } } : text('Voltei.');
+            expect(await run('liste').done).toBe('Voltei.');
+        }, 20000);
     });
 
     it('lista em formatos que modelos pequenos enviam', () => {
