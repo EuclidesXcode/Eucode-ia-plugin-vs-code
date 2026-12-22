@@ -292,6 +292,8 @@
         button.composer-chip:hover { background: var(--hover); color: var(--fg); }
         #modes-btn { flex-shrink: 0; }
         .modes-summary.has-active { color: var(--brand); }
+        #auto-chip { flex-shrink: 0; }
+        #auto-chip.on { color: var(--brand); border-color: var(--brand); }
         #model-btn { flex: 0 1 auto; }
         #model-name { overflow: hidden; text-overflow: ellipsis; }
         #token-counter { flex-shrink: 0; }
@@ -370,6 +372,17 @@
         /* ── Tarefas ── */
         .todo-card { border: 1px solid var(--border); border-radius: 9px; width: 100%; margin: 8px 0; padding: 8px 0; }
         .todo-header { padding: 2px 12px 6px; font-weight: 600; line-height: 1.45; }
+        /* Enquanto a tarefa roda, a lista fica presa acima da caixa de mensagem. */
+        .tl-toolcard-shot { grid-column: 1 / -1; display: block; max-height: 420px; margin: 8px; max-width: calc(100% - 16px); border: 1px solid var(--border); border-radius: 6px; }
+        #todo-dock:empty { display: none; }
+        #todo-dock .todo-card { margin: 0 0 8px; padding: 4px 0; background: var(--vscode-editorWidget-background, var(--vscode-sideBar-background)); }
+        #todo-dock .todo-header { display: flex; align-items: center; gap: 8px; width: 100%; padding: 4px 12px; background: none; border: none; color: inherit; font: inherit; font-weight: 600; text-align: left; cursor: pointer; }
+        #todo-dock .todo-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .todo-count { color: var(--muted); font-weight: 400; flex-shrink: 0; }
+        .todo-chevron { flex-shrink: 0; color: var(--muted); }
+        #todo-dock .todo-header[aria-expanded="false"] .todo-chevron { transform: rotate(-90deg); }
+        #todo-dock .todo-header[aria-expanded="false"] + .todo-list { display: none; }
+        #todo-dock .todo-list { position: relative; max-height: 30vh; overflow-y: auto; padding-bottom: 4px; }
         .todo-item { display: flex; align-items: center; gap: 8px; padding: 3px 12px; line-height: 1.45; }
         .todo-icon { width: 13px; height: 13px; border-radius: 50%; border: 1.5px dashed var(--muted); flex-shrink: 0; display: flex; align-items: center; justify-content: center; }
         .todo-item.in_progress .todo-icon { border: none; }
@@ -377,7 +390,7 @@
         .todo-text { color: var(--muted); min-width: 0; overflow-wrap: anywhere; }
         .todo-item.in_progress .todo-text { color: var(--vscode-foreground); }
         .todo-spinner { width: 13px; height: 13px; flex-shrink: 0; border: 1.5px solid var(--muted); border-radius: 50%; }
-        .message-bubble.loading .todo-spinner { border-top-color: transparent; animation: spin 0.9s linear infinite; }
+        #todo-dock .todo-spinner { border-top-color: transparent; animation: spin 0.9s linear infinite; }
         @keyframes spin { to { transform: rotate(360deg); } }
 
         /* ── Servidores MCP ── */
@@ -690,7 +703,17 @@
                 <option value="claude">Claude Code</option>
                 <option value="codex">Codex</option>
             </select>
-            <div class="config-hint" style="margin-top:6px;">O agente local entrega ao Claude Code ou ao Codex as partes pesadas, ou pede ajuda quando trava. O codigo necessario sai do computador e conta no uso da sua conta. Os arquivos do projeto sao alterados sem mostrar o diff.</div>
+            <div class="config-hint" style="margin-top:6px;">Cada tarefa recebe uma nota de 1 a 10 pelo tamanho. Acima de 7, vai para o Claude Code ou o Codex, e o modelo local confere. O CLI tambem ajuda quando o agente trava. O codigo necessario sai do computador e conta no uso da sua conta. Os arquivos do projeto sao alterados sem mostrar o diff.</div>
+        </div>
+        <div class="config-section">
+            <div class="config-label" style="display:flex;align-items:center;justify-content:space-between;">
+                Validar antes de concluir
+                <label class="switch" style="margin-left:auto">
+                    <input type="checkbox" id="config-verify">
+                    <span class="slider"></span>
+                </label>
+            </div>
+            <div class="config-hint" style="margin-top:6px;">Depois de alterar codigo, o agente roda os testes ou o build. Se mexeu em tela, abre no Chrome ou Edge, tira um print e confere.</div>
         </div>
         <div class="config-section">
             <div class="config-label" style="display:flex;align-items:center;justify-content:space-between;">
@@ -863,6 +886,7 @@
     </div>
 
     <div id="composer">
+        <div id="todo-dock"></div>
         <div id="save-cmd-banner" style="display:none;">
             <span class="mi" style="font-size:14px;color:var(--warn)">bookmark_add</span>
             <span>Prompt longo — salvar como comando para reutilizar?</span>
@@ -906,6 +930,7 @@
                 <button id="image-btn" class="icon-btn" title="Anexar imagem" aria-label="Anexar imagem"><svg class="ico" viewBox="0 0 16 16"><path d="M8 3v10M3 8h10"/></svg></button>
                 <button id="slash-btn" class="icon-btn" title="Comandos (/)" aria-label="Comandos"><svg class="ico" viewBox="0 0 16 16"><path d="M2.5 2.5h11v11h-11zM9.5 5l-3 6"/></svg></button>
                 <button id="modes-btn" class="composer-chip" title="Modos do agente"><span id="modes-summary" class="modes-summary"></span></button>
+                <button id="auto-chip" class="composer-chip" aria-pressed="false"></button>
                 <button id="model-btn" class="composer-chip" title="Modelo e configuracoes"><span id="model-name"></span></button>
                 <span id="token-counter" class="composer-chip" title="Tokens usados nesta sessao">0 tokens</span>
                 <div id="context-bar"></div>
@@ -1001,7 +1026,7 @@
         const configContextBudgetHint = document.getElementById('config-context-budget-hint');
         // Defaults de janela de contexto por provedor, vindos do host (constants).
         // Preenchido no load_config; usado para o placeholder sugerir o default.
-        let providerContextDefaults = { lmstudio: 2048, mlx: 8192, ollama: 4096, anthropic: 32768 };
+        let providerContextDefaults = { lmstudio: 4096, mlx: 8192, ollama: 4096, anthropic: 32768 };
         const configModelInput = document.getElementById('config-model-input');
         const configKeyInput = document.getElementById('config-key-input');
         const configSaveBtn = document.getElementById('config-save-btn');
@@ -1614,6 +1639,7 @@
         const modeChatBtn = document.getElementById('mode-chat');
         const modeAutoToggle = document.getElementById('mode-auto');
         const modeHybridToggle = document.getElementById('mode-hybrid');
+        const autoChip = document.getElementById('auto-chip');
         // Hidden compat refs for any legacy code still touching these IDs
         const autoBtn = document.getElementById('auto-btn');
         const hybridBtn = document.getElementById('hybrid-btn');
@@ -1638,12 +1664,16 @@
             const parts = [];
             if (chatMode) { parts.push('CHAT'); }
             else {
-                if (autoMode) { parts.push('Auto'); }
                 if (hybridMode) { parts.push('Hybrid'); }
             }
             modesSummary.textContent = chatMode ? 'Chat' : ['Dev', ...parts].join(' · ');
             modesSummary.classList.toggle('has-active', !chatMode && parts.length > 0);
             modesSummary.classList.toggle('chat', chatMode);
+            autoChip.style.display = chatMode ? 'none' : '';
+            autoChip.textContent = autoMode ? 'Auto ligado' : 'Auto';
+            autoChip.classList.toggle('on', autoMode);
+            autoChip.setAttribute('aria-pressed', String(autoMode));
+            autoChip.title = autoMode ? 'O agente edita e executa sem pedir aprovacao. Clique para desligar.' : 'Clique para o agente editar e executar sem pedir aprovacao.';
         }
 
         modesBtn.addEventListener('click', (e) => {
@@ -1669,9 +1699,9 @@
         // o usuario precisa saber disso antes de ativar. Nao usa modal (alert)
         // pra nao virar friccao a cada toggle; e uma nota discreta no chat.
         let autoWarningShown = false;
-        modeAutoToggle.addEventListener('change', () => {
-            if (chatMode) { modeAutoToggle.checked = false; return; }
-            autoMode = modeAutoToggle.checked;
+        function setAuto(on) {
+            autoMode = on;
+            vscode.postMessage({ command: 'set_auto', on });
             if (autoMode && !autoWarningShown) {
                 autoWarningShown = true;
                 appendMessage(
@@ -1680,7 +1710,12 @@
                 );
             }
             updateModesUI();
+        }
+        modeAutoToggle.addEventListener('change', () => {
+            if (chatMode) { modeAutoToggle.checked = false; return; }
+            setAuto(modeAutoToggle.checked);
         });
+        autoChip.addEventListener('click', () => setAuto(!autoMode));
 
         modeHybridToggle.addEventListener('change', () => {
             if (chatMode) { modeHybridToggle.checked = false; return; }
@@ -1816,6 +1851,7 @@
 
         const configCliMode = document.getElementById('config-cli-mode');
         const configCliName = document.getElementById('config-cli-name');
+        const configVerify = document.getElementById('config-verify');
         const configSignCommits = document.getElementById('config-sign-commits');
         const configSignSkip = document.getElementById('config-sign-skip');
         const configHybridEnabled = document.getElementById('config-hybrid-enabled');
@@ -2110,6 +2146,7 @@
                 document.getElementById('config-cli-hint').textContent = savedSettings.cliDetected?.length
                     ? `Encontrado nesta maquina: ${savedSettings.cliDetected.join(' e ')}.`
                     : 'Nenhum encontrado nesta maquina. Instale o Claude Code ou o Codex para usar.';
+                configVerify.checked = savedSettings.verifyBeforeDone !== false;
                 configSignCommits.checked = savedSettings.signCommits !== false;
                 configSignSkip.value = savedSettings.signCommitsSkip || '';
                 configHybridEnabled.checked = !!savedSettings.hybridEnabled;
@@ -2182,6 +2219,7 @@
                 ragEmbedModel: configRagEmbedModel.value.trim(),
                 cliHelperMode: configCliMode.value,
                 cliHelperName: configCliName.value,
+                verifyBeforeDone: configVerify.checked,
                 signCommits: configSignCommits.checked,
                 signCommitsSkip: configSignSkip.value.trim(),
                 hybridEnabled: configHybridEnabled.checked,
@@ -2511,41 +2549,47 @@
             return map[ext] || null;
         }
 
-        // Renders or updates the live todo checklist inside the current loading bubble
-        let currentTodoCard = null;
+        // Lista de tarefas da rodada: presa acima da caixa de mensagem enquanto o
+        // agente trabalha; no fim vai para a conversa, junto da resposta.
+        const todoDock = document.getElementById('todo-dock');
+        let todoCollapsed = false;
 
         function renderTodoList(todos, intro) {
             if (!todos || todos.length === 0) { return; }
 
-            // Reuse existing card if present (update in place)
-            if (currentTodoCard && chatContainer.contains(currentTodoCard)) {
-                updateTodoCard(currentTodoCard, todos, intro);
-                return;
+            const atBottom = chatContainer.scrollHeight - chatContainer.scrollTop - chatContainer.clientHeight < 60;
+            let card = todoDock.firstElementChild;
+            if (!card) {
+                // Atualizacao atrasada, com a rodada ja encerrada.
+                if (!chatContainer.querySelector('[data-loading]')) { return; }
+                card = document.createElement('div');
+                card.className = 'todo-card';
+                todoDock.appendChild(card);
             }
-
-            // Find the current loading bubble to attach the card to
-            const loadingBubble = chatContainer.querySelector('[data-loading]');
-            if (!loadingBubble) { return; }
-
-            const card = document.createElement('div');
-            card.className = 'todo-card';
             updateTodoCard(card, todos, intro);
-
-            loadingBubble.insertBefore(card, loadingBubble.querySelector('.activity'));
-            currentTodoCard = card;
-            chatContainer.scrollTop = chatContainer.scrollHeight;
+            // A lista tira altura da conversa: mantem o fim dela a vista.
+            if (atBottom) { chatContainer.scrollTop = chatContainer.scrollHeight; }
         }
 
         function updateTodoCard(card, todos, intro) {
             // A frase de abertura vem so na primeira lista; as seguintes a mantem.
-            const title = intro || card.querySelector('.todo-header')?.textContent;
+            const title = intro || card.querySelector('.todo-title')?.textContent || 'Tarefas';
+            const hadFocus = card.contains(document.activeElement);
+            const scroll = card.querySelector('.todo-list')?.scrollTop || 0;
             card.innerHTML = '';
-            if (title) {
-                const header = document.createElement('div');
-                header.className = 'todo-header';
-                header.textContent = title;
-                card.appendChild(header);
-            }
+            const header = document.createElement('button');
+            header.type = 'button';
+            header.className = 'todo-header';
+            header.title = title;
+            header.setAttribute('aria-expanded', String(!todoCollapsed));
+            header.innerHTML = '<span class="todo-title"></span><span class="todo-count"></span><svg class="ico todo-chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg>';
+            header.querySelector('.todo-title').textContent = title;
+            header.querySelector('.todo-count').textContent = `${todos.filter(t => t.status === 'completed').length}/${todos.length}`;
+            header.addEventListener('click', () => {
+                todoCollapsed = !todoCollapsed;
+                header.setAttribute('aria-expanded', String(!todoCollapsed));
+            });
+            card.appendChild(header);
 
             const list = document.createElement('div');
             list.className = 'todo-list';
@@ -2574,6 +2618,26 @@
             }
 
             card.appendChild(list);
+            if (hadFocus) { header.focus(); }
+            list.scrollTop = scroll;
+            const now = list.querySelector('.in_progress');
+            if (now && (now.offsetTop < list.scrollTop || now.offsetTop + now.offsetHeight > list.scrollTop + list.clientHeight)) {
+                list.scrollTop = now.offsetTop - list.clientHeight / 2;
+            }
+        }
+
+        // Fim da rodada: a lista vira registro, logo acima da resposta final.
+        function releaseTodoCard(tl) {
+            const card = todoDock.firstElementChild;
+            if (!card) { return; }
+            card.remove();
+            if (!tl) { return; }
+            const header = document.createElement('div');
+            header.className = 'todo-header';
+            header.textContent = card.querySelector('.todo-title').textContent;
+            card.querySelector('.todo-header').replaceWith(header);
+            const answers = tl.querySelectorAll(':scope > .tl-response');
+            tl.insertBefore(card, answers[answers.length - 1] || null);
         }
 
         function appendConfirmCommandCard(id, command, cwd, mcpServer, access, helper) {
@@ -2751,6 +2815,14 @@
             rejectBtn.addEventListener('click', () => decide(false));
             actions.appendChild(rejectBtn);
             actions.appendChild(acceptBtn);
+            if (!autoMode) {
+                const allBtn = document.createElement('button');
+                allBtn.className = 'confirm-accept-btn secondary';
+                allBtn.title = 'Aceita esta alteracao e liga o modo AUTO';
+                allBtn.innerHTML = '<span class="mi" style="font-size:14px">done_all</span>Aceitar tudo (AUTO)';
+                allBtn.addEventListener('click', () => { decide(true); setAuto(true); });
+                actions.appendChild(allBtn);
+            }
 
             card.appendChild(header);
             card.appendChild(diffView);
@@ -3194,7 +3266,7 @@
             } else if (typeof msg.command === 'string' && msg.command.startsWith('skills_')) {
                 handleSkillsMessage(msg);
             } else if (msg.command === 'load_config') {
-                savedSettings = { provider: msg.provider, apiHost: msg.apiHost, apiKey: msg.apiKey || '', model: msg.model || '', enabledTools: msg.enabledTools || ALL_TOOLS.map(t => t.name), ragEnabled: !!msg.ragEnabled, ragProvider: msg.ragProvider || 'chroma', ragEndpoint: msg.ragEndpoint || 'http://localhost:8000', ragCollection: msg.ragCollection || 'eucode', ragEmbedHost: msg.ragEmbedHost || 'http://localhost:1234', ragEmbedModel: msg.ragEmbedModel || '', cliHelperMode: msg.cliHelperMode, cliHelperName: msg.cliHelperName, cliDetected: msg.cliDetected || [], signCommits: msg.signCommits, signCommitsSkip: msg.signCommitsSkip, hybridEnabled: !!msg.hybridEnabled, supportProvider: msg.supportProvider || 'anthropic', supportApiKey: msg.supportApiKey || '', supportModel: msg.supportModel || '', inlineCompletionEnabled: !!msg.inlineCompletionEnabled, fixWithEucodeEnabled: !!msg.fixWithEucodeEnabled, customCommandsScope: msg.customCommandsScope || 'workspace', hybridIntensity: [25,50,75,100].includes(msg.hybridIntensity) ? msg.hybridIntensity : 50, projectIntelEnabled: msg.projectIntelEnabled !== false, contextTokenBudget: (typeof msg.contextTokenBudget === 'number' ? msg.contextTokenBudget : 0), jarvisEnabled: !!msg.jarvisEnabled, jarvisAutoSpeak: msg.jarvisAutoSpeak !== false, jarvisTtsVoice: msg.jarvisTtsVoice || '', jarvisTtsRate: msg.jarvisTtsRate || 1.03, whisperEndpoint: msg.whisperEndpoint || 'http://localhost:1234', whisperModel: msg.whisperModel || 'whisper-1', whisperLanguage: msg.whisperLanguage || 'pt', voiceServerEnabled: !!msg.voiceServerEnabled, voiceServerPort: msg.voiceServerPort || 9876, voiceServerExposeNetwork: !!msg.voiceServerExposeNetwork, micDeviceIndex: msg.micDeviceIndex || '', wakeWordEnabled: !!msg.wakeWordEnabled, wakeWord: msg.wakeWord || 'eucode' };
+                savedSettings = { provider: msg.provider, apiHost: msg.apiHost, apiKey: msg.apiKey || '', model: msg.model || '', enabledTools: msg.enabledTools || ALL_TOOLS.map(t => t.name), ragEnabled: !!msg.ragEnabled, ragProvider: msg.ragProvider || 'chroma', ragEndpoint: msg.ragEndpoint || 'http://localhost:8000', ragCollection: msg.ragCollection || 'eucode', ragEmbedHost: msg.ragEmbedHost || 'http://localhost:1234', ragEmbedModel: msg.ragEmbedModel || '', cliHelperMode: msg.cliHelperMode, cliHelperName: msg.cliHelperName, cliDetected: msg.cliDetected || [], verifyBeforeDone: msg.verifyBeforeDone, signCommits: msg.signCommits, signCommitsSkip: msg.signCommitsSkip, hybridEnabled: !!msg.hybridEnabled, supportProvider: msg.supportProvider || 'anthropic', supportApiKey: msg.supportApiKey || '', supportModel: msg.supportModel || '', inlineCompletionEnabled: !!msg.inlineCompletionEnabled, fixWithEucodeEnabled: !!msg.fixWithEucodeEnabled, customCommandsScope: msg.customCommandsScope || 'workspace', hybridIntensity: [25,50,75,100].includes(msg.hybridIntensity) ? msg.hybridIntensity : 50, projectIntelEnabled: msg.projectIntelEnabled !== false, contextTokenBudget: (typeof msg.contextTokenBudget === 'number' ? msg.contextTokenBudget : 0), jarvisEnabled: !!msg.jarvisEnabled, jarvisAutoSpeak: msg.jarvisAutoSpeak !== false, jarvisTtsVoice: msg.jarvisTtsVoice || '', jarvisTtsRate: msg.jarvisTtsRate || 1.03, whisperEndpoint: msg.whisperEndpoint || 'http://localhost:1234', whisperModel: msg.whisperModel || 'whisper-1', whisperLanguage: msg.whisperLanguage || 'pt', voiceServerEnabled: !!msg.voiceServerEnabled, voiceServerPort: msg.voiceServerPort || 9876, voiceServerExposeNetwork: !!msg.voiceServerExposeNetwork, micDeviceIndex: msg.micDeviceIndex || '', wakeWordEnabled: !!msg.wakeWordEnabled, wakeWord: msg.wakeWord || 'eucode' };
                 customCommandsScope = savedSettings.customCommandsScope;
                 jlog('load_config recebido | jarvisEnabled =', savedSettings.jarvisEnabled,
                     '| whisperEndpoint =', savedSettings.whisperEndpoint);
@@ -3209,6 +3281,7 @@
                 // Limpa o chat e renderiza o historico da sessao
                 const rows = chatContainer.querySelectorAll('.message-row');
                 rows.forEach(r => r.remove());
+                todoDock.replaceChildren();
                 setChatTitle(DEFAULT_TITLE);
                 if (msg.entries && msg.entries.length > 0) {
                     msg.entries.forEach(e => appendMessage(e.content, e.role === 'user' ? 'user' : 'agent', false, null, e.mode || null));
@@ -3218,6 +3291,7 @@
             } else if (msg.command === 'session_started') {
                 const rows = chatContainer.querySelectorAll('.message-row');
                 rows.forEach(r => r.remove());
+                todoDock.replaceChildren();
                 setChatTitle(DEFAULT_TITLE);
                 appendMessage('Ola! Como posso ajudar?', 'agent');
                 sendBtn.disabled = false;
@@ -3242,6 +3316,7 @@
                 savedSettings.ragEmbedModel = configRagEmbedModel.value.trim();
                 savedSettings.cliHelperMode = configCliMode.value;
                 savedSettings.cliHelperName = configCliName.value;
+                savedSettings.verifyBeforeDone = configVerify.checked;
                 savedSettings.signCommits = configSignCommits.checked;
                 savedSettings.signCommitsSkip = configSignSkip.value.trim();
                 savedSettings.hybridEnabled = configHybridEnabled.checked;
@@ -3290,7 +3365,10 @@
             } else if (msg.command === 'command_end') {
                 finalizeTerminal(msg.exitCode !== 0);
             } else if (msg.command === 'tool_result') {
-                renderToolResult(msg.name, msg.args, msg.output, msg.success);
+                renderToolResult(msg.name, msg.args, msg.output, msg.success, msg.image);
+            } else if (msg.command === 'auto_state') {
+                autoMode = msg.on === true;
+                updateModesUI();
             } else if (msg.command === 'confirm_write') {
                 clearStatus();
                 appendConfirmCard(msg.id, msg.filePath, msg.before, msg.after);
@@ -3351,10 +3429,10 @@
                 if (msg.running) {
                     // Nova execucao: permite falar um preambulo igual ao anterior.
                     _lastPreamble = '';
+                    todoDock.replaceChildren();
                     startActivityClock();
                 }
                 if (!msg.running) {
-                    currentTodoCard = null;
                     stopActivityClock();
                     // Failsafe: ao parar a execucao (stop pelo usuario ou fim
                     // do loop), garante que nenhum item de status fique girando.
@@ -3592,7 +3670,7 @@
                     btn.innerHTML = '<span class="mi" style="font-size:14px">replay</span>Continuar tarefa';
                     btn.addEventListener('click', () => {
                         btn.disabled = true;
-                        vscode.postMessage({ command: 'user_input', text: 'Continue a tarefa de onde parou. Voce nao terminou — execute as proximas etapas ate o build passar com sucesso.', autoMode: true });
+                        vscode.postMessage({ command: 'user_input', text: 'Continue a tarefa de onde parou. Voce nao terminou — execute as proximas etapas ate o build passar com sucesso.', autoMode });
                     });
                     container.appendChild(btn);
                 };
@@ -3648,6 +3726,7 @@
                 }
 
                 closeActivity(tl);
+                releaseTodoCard(tl);
                 // Para a animacao da loading bubble mas mantem a timeline visivel no chat
                 if (loadingBubble) {
                     loadingBubble.classList.remove('loading');
@@ -3711,16 +3790,13 @@
         }
 
         // Trecho encerrado: a linha vira o resumo das etapas e sobe para antes
-        // do texto, com a lista de tarefas logo acima da resposta final.
+        // do texto.
         function closeActivity(tl) {
             const activity = activityOf(tl);
             if (!activity) { return; }
             const n = tl.querySelectorAll('.tl-toolcard').length;
             activity.querySelector('.activity-label').textContent = n === 0 ? 'Etapas' : n === 1 ? '1 acao' : `${n} acoes`;
             tl.parentElement.insertBefore(activity, tl);
-            const card = tl.parentElement.querySelector(':scope > .todo-card');
-            const answers = tl.querySelectorAll(':scope > .tl-response');
-            if (card && answers.length > 0) { tl.insertBefore(card, answers[answers.length - 1]); }
         }
 
         // Fecha o trecho atual da resposta para o que vier depois aparecer abaixo
@@ -4219,7 +4295,7 @@
                 .join('\n');
         }
 
-        function renderToolResult(name, args, output, success) {
+        function renderToolResult(name, args, output, success, image) {
             if (name === 'todo_update') { return; } // ja aparece como lista
             const timeline = getTimeline();
             if (!timeline) { return; }
@@ -4266,6 +4342,15 @@
             body.appendChild(inBox);
             body.appendChild(outLabel);
             body.appendChild(outBox);
+            if (image) {
+                const shot = document.createElement('img');
+                shot.className = 'tl-toolcard-shot';
+                shot.alt = 'Print da tela conferida';
+                shot.src = `data:image/jpeg;base64,${image}`;
+                body.insertBefore(shot, outLabel);
+                card.classList.remove('collapsed');
+                toggle.textContent = 'expand_more';
+            }
             card.appendChild(header);
             card.appendChild(body);
 
@@ -4473,13 +4558,9 @@
             // Se o agente está rodando, injeta a mensagem na execução em curso
             if (agentRunning) {
                 if (!text) { return; }
-                const todoCard = currentTodoCard; // a lista acompanha a mensagem nova
-                todoCard?.remove();
                 sealTimeline();
                 appendMessage(expanded ? `${expanded.displayLabel} → ${text}` : text, 'user', false, null, chatMode ? 'chat' : null);
                 appendMessage('', 'agent', true, null, chatMode ? 'chat' : null);
-                const activity = activityOf();
-                if (todoCard && activity) { activity.before(todoCard); }
                 updateStatus('Mensagem recebida, entra na proxima etapa...');
                 tickActivity();
                 input.value = '';

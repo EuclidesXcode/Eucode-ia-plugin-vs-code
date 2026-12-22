@@ -55,9 +55,13 @@ export async function editLocalFile(
 
     const count = current.split(oldString).length - 1;
     if (count === 0) {
-        // Show the first 200 chars of the file to help the model match
-        const preview = current.slice(0, 200).replace(/\n/g, '\\n');
-        return `[ERROR] old_string not found in "${path.basename(filePath)}". The text must match EXACTLY (whitespace, line breaks, quotes). File starts with: "${preview}...". To fix: call read_local_file first to get the exact current content, then retry edit_file with a string that exists literally in the file. Or use write_local_file to replace the entire file.`;
+        // Arquivo pequeno vai inteiro: mandar reler fazia o modelo girar entre
+        // leitura e edicao sem avancar.
+        const name = path.basename(filePath);
+        const fix = current.length <= 4000
+            ? `Current content of the whole file:\n${current}\n\nDo not read it again. Copy old_string literally from the text above, or send the complete new file with write_local_file.`
+            : `File starts with: "${current.slice(0, 200).replace(/\n/g, '\\n')}...". To fix: call read_local_file first to get the exact current content, then retry edit_file with a string that exists literally in the file. Or use write_local_file to replace the entire file.`;
+        return `[ERROR] old_string not found in "${name}". The text must match EXACTLY (whitespace, line breaks, quotes). ${fix}`;
     }
     if (count > 1) {
         return `[ERROR] old_string appears ${count} times in "${path.basename(filePath)}". Provide a more specific and unique string — include surrounding lines (function signature, neighboring statements) to make it unique.`;

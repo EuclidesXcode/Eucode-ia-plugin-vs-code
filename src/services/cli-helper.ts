@@ -12,15 +12,20 @@ import { buildCommandEnv } from '../tools/shell-tools';
 export type CliName = 'claude' | 'codex';
 export type CliHelperMode = 'off' | 'ask' | 'auto';
 export interface CliHelper { name: CliName; label: string; command: string }
-export interface CliResult { text: string; files: string[]; error?: string; needsLogin?: boolean }
+export interface CliResult { text: string; files: string[]; error?: string; needsLogin?: boolean; limited?: boolean }
 
 const LABELS: Record<CliName, string> = { claude: 'Claude Code', codex: 'Codex' };
-const TIMEOUT_MS = 20 * 60 * 1000;
+// Limite de uso da conta: nao adianta tentar de novo a cada mensagem.
+const LIMIT_RE = /(usage|session|weekly|5-hour|opus|sonnet) limit|limit reached|hit your .{0,20}limit|rate.?limit|too many requests|\b429\b|quota|out of (credits|extra usage)|credit balance/i;
+const PAUSE_MS = 30 * 60 * 1000;
+const pausedUntil = new Map<string, number>();
+export const cliPaused = (helper: CliHelper): boolean => (pausedUntil.get(helper.command) ?? 0) > Date.now();
+const TIMEOUT_MS = 45 * 60 * 1000; // agora ele tambem recebe tarefas inteiras
 
 export const DELEGATE = 'delegate_task';
 export const delegateTool = (label: string): ToolDefinition => ({
     name: DELEGATE,
-    description: `Entrega uma parte pesada do trabalho ao ${label}, que le e altera os arquivos do projeto. Use para funcionalidade em varios arquivos, refatoracao grande ou erro que resistiu a duas tentativas. Nao use para leitura ou ajuste simples.`,
+    description: `Apoio do ${label} para uma parte grande demais: muda varios arquivos de uma vez, ou erro que resistiu a duas tentativas. O resto do trabalho e seu.`,
     parameters: {
         type: 'object',
         properties: {
@@ -75,9 +80,13 @@ export async function runCliHelper(helper: CliHelper, prompt: string, cwd: strin
             settled = true;
             clearTimeout(timer);
             opts.signal?.removeEventListener('abort', onAbort);
+            // O aviso de limite tambem pode vir como resposta comum.
+            if (!error && files.size === 0 && text.length < 300 && LIMIT_RE.test(text)) { error = text; }
             const failure = forced || error || (finished ? '' : stderr.trim().slice(-600) || 'terminou sem responder');
             const needsLogin = !!failure && /not logged in|\/login|unauthorized|\b401\b|authenticat|codex login/i.test(failure);
-            resolve({ text: text.trim(), files: [...files], ...(failure ? { error: failure } : {}), ...(needsLogin ? { needsLogin } : {}) });
+            const limited = !!failure && !forced && !needsLogin && LIMIT_RE.test(failure);
+            if (limited) { pausedUntil.set(helper.command, Date.now() + PAUSE_MS); }
+            resolve({ text: text.trim(), files: [...files], ...(failure ? { error: failure } : {}), ...(needsLogin ? { needsLogin } : {}), ...(limited ? { limited } : {}) });
         };
         const stop = (why: string) => { killTree(child); finish(why); };
         const onAbort = () => stop('cancelado');

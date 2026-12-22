@@ -40,6 +40,7 @@ const DEFAULTS = {
     cliHelperMode: 'ask',
     cliHelperName: 'any',
     signCommits: true,
+    verifyBeforeDone: true,
     signCommitsSkip: '',
     hybridEnabled: false,
     supportProvider: 'anthropic',
@@ -81,6 +82,7 @@ const KEYS = {
     cliHelperMode: 'eucode.cliHelperMode',
     cliHelperName: 'eucode.cliHelperName',
     signCommits: 'eucode.signCommits',
+    verifyBeforeDone: 'eucode.verifyBeforeDone',
     signCommitsSkip: 'eucode.signCommitsSkip',
     hybridEnabled: 'eucode.hybridEnabled',
     supportProvider: 'eucode.supportProvider',
@@ -127,6 +129,7 @@ function loadSettings(context) {
         ragEmbedModel: context.globalState.get(KEYS.ragEmbedModel) ?? DEFAULTS.ragEmbedModel,
         cliHelperMode: context.globalState.get(KEYS.cliHelperMode) ?? DEFAULTS.cliHelperMode,
         cliHelperName: context.globalState.get(KEYS.cliHelperName) ?? DEFAULTS.cliHelperName,
+        verifyBeforeDone: context.globalState.get(KEYS.verifyBeforeDone) ?? DEFAULTS.verifyBeforeDone,
         signCommits: context.globalState.get(KEYS.signCommits) ?? DEFAULTS.signCommits,
         signCommitsSkip: context.globalState.get(KEYS.signCommitsSkip) ?? DEFAULTS.signCommitsSkip,
         hybridEnabled: context.globalState.get(KEYS.hybridEnabled) ?? DEFAULTS.hybridEnabled,
@@ -169,6 +172,7 @@ async function saveSettings(context, settings) {
     await context.globalState.update(KEYS.ragEmbedModel, settings.ragEmbedModel.trim());
     await context.globalState.update(KEYS.cliHelperMode, settings.cliHelperMode);
     await context.globalState.update(KEYS.cliHelperName, settings.cliHelperName);
+    await context.globalState.update(KEYS.verifyBeforeDone, settings.verifyBeforeDone);
     await context.globalState.update(KEYS.signCommits, settings.signCommits);
     await context.globalState.update(KEYS.signCommitsSkip, settings.signCommitsSkip.trim());
     await context.globalState.update(KEYS.hybridEnabled, settings.hybridEnabled);

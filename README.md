@@ -16,6 +16,7 @@ O Eucode IA e um agente autonomo com acesso ao seu workspace e, com a sua permis
 - **Web search** — pesquisa documentacao e erros desconhecidos sem sair do chat
 - **Executa comandos** — build, testes, instalacao de dependencias, servidores
 - **Analisa imagens** — screenshots, diagramas, wireframes
+- **Valida antes de entregar** — roda os testes ou o build e, se mexeu em tela, abre no navegador, tira um print e confere
 - **Checklist de tarefas ao vivo** — mostra a lista e, embaixo, o que esta sendo feito agora; um clique abre todas as etapas
 - **Mensagens no meio da tarefa** — escreva a qualquer momento: o agente considera na etapa seguinte
 - **Tarefas grandes em modelos pequenos** — etapas antigas sao resumidas quando a janela enche
@@ -39,7 +40,7 @@ A ideia e simples: a IA local executa o trabalho principal (~70%) e a IA paga en
 2. **Verificacao apos escrita/edicao** — verificacao deterministica (V1) confere no disco se o arquivo foi realmente criado. Verificacao semantica (V2) so quando ha milestones (build verde, por exemplo).
 3. **Recuperacao de erro de comando** — se o local falhar 3+ vezes ao corrigir um erro de build/test, o pago analisa o stack trace e propoe correcao especifica.
 4. **Recuperacao de erro de sintaxe persistente** — TypeScript errors via `get_diagnostics` que o local nao resolveu sozinho.
-5. **Local travou** — `[AUTO PAUSADO]`, modelo descrevendo sem agir, etc. Antes de desistir, consulta o pago para um plano de saida.
+5. **Local travou** — modelo descrevendo sem agir, etc. Antes de desistir, consulta o pago para um plano de saida.
 
 ### Provedores de suporte suportados
 
@@ -527,11 +528,33 @@ Alteracoes fora do projeto sempre mostram o diff para aprovar, mesmo em AUTO. Ar
 
 Quando a conversa se aproxima do limite do modelo, as etapas antigas viram um resumo e o agente continua. Os seus pedidos e a lista de tarefas ficam sempre no contexto, e a saida completa das ferramentas pode ser consultada de novo durante a tarefa.
 
+A tarefa segue sozinha ate terminar, sem clique. Se ela deixar de avancar mesmo depois de mudar de estrategia, o agente para e diz o que concluiu e o que falta. Fora do modo AUTO, alteracoes e comandos ainda esperam a sua aprovacao; para um trabalho sem interacao, ligue o **Auto** na barra da caixa de mensagem ou use **Aceitar tudo (AUTO)** no cartao de aprovacao. A escolha vale na hora e e lembrada por projeto. Comandos perigosos e o que fica fora do projeto continuam pedindo permissao.
+
+Se resumir nao bastar, a conversa recomeca com o contexto base: o seu pedido, a lista de tarefas, os fatos descobertos e o que ja foi feito.
+
+Com o servidor MCP `memory` ligado (esta na Loja), o contexto base tambem e salvo nele, sem pedir aprovacao, em um registro por projeto chamado `eucode:<pasta>:<codigo>`. Em uma conversa nova, escreva "continue de onde parou" para recupera-lo. O Eucode nao altera outros registros.
+
+Com menos de 16384 tokens, o Eucode reduz o que envia, e tarefas longas ficam mais lentas por causa dos resumos. Se a memoria do computador permitir, aumente o **Context Length** no LM Studio. Nao exagere: a janela inteira ocupa memoria mesmo sem uso, e uma que nao cabe na placa de video deixa o modelo muito mais lento. Comece com 16384 ou 32768.
+
 Deixe o campo **Janela de contexto** vazio para o Eucode detectar o tamanho carregado no LM Studio ou no Ollama. Nos demais provedores, informe o valor real.
 
 ### Reforco do Claude Code ou do Codex
 
-Com o [Claude Code](https://code.claude.com) ou o [Codex](https://developers.openai.com/codex) instalado e com login feito, o Eucode encontra o programa sozinho. O agente local entrega a ele as partes pesadas, e tambem pede ajuda uma vez por tarefa quando um comando falha tres vezes seguidas ou ele trava.
+Com o [Claude Code](https://code.claude.com) ou o [Codex](https://developers.openai.com/codex) instalado e com login feito, o Eucode encontra o programa sozinho. Tarefas grandes vao para o CLI e o resto fica com o modelo local. Ele tambem entra quando voce pedir ("usa o Claude") ou, uma vez por tarefa, quando um comando falha tres vezes seguidas ou o agente trava. Se o CLI falhar ou atingir o limite de uso da conta, o modelo local continua sozinho.
+
+**Como ele decide.** Cada tarefa recebe uma nota de 1 a 10, calculada no seu computador e sem usar o modelo. Acima de 7, vai para o CLI, uma vez por tarefa.
+
+| O que conta | Pontos |
+|---|---|
+| Refatoracao, migracao ou reescrita | +4 |
+| Projeto inteiro ou muitos arquivos | +3 |
+| Funcionalidade nova | +2 |
+| Partes do sistema envolvidas (tela, API, banco, login, testes...) | 2: +1, 3: +3, 4 ou mais: +5 |
+| Pedidos no texto, tamanho do texto, arquivos citados e tamanho deles | ate +9 |
+| Ajuste pontual ("so troque a cor") | -2 |
+| Durante a tarefa: itens do plano, arquivos alterados, passos e minutos de modelo (8 min: +3, 15 min: +5) | ate +13 |
+
+A conta comeca em 1 e para em 10. Perguntas ficam em no maximo 3, e operacoes simples, como commit ou rodar testes, em 4. Pedidos que usam uma skill ou um MCP ficam no modelo local. Para manter uma tarefa local, escreva "nao use o Claude".
 
 - **Antes de usar, ele pergunta.** O codigo necessario sai do computador e conta no uso da sua conta. Em **Configuracoes > Reforco por CLI** voce muda para usar sem perguntar, escolhe qual programa ou desliga
 - **Os arquivos sao alterados direto**, sem o diff de aprovacao do Eucode. A lista do que mudou volta para o agente local, que roda build e testes
@@ -541,6 +564,10 @@ Com o [Claude Code](https://code.claude.com) ou o [Codex](https://developers.ope
 - Nao funciona no modo CHAT nem em pasta nao confiavel
 
 O Eucode IA nao tem vinculo com a Anthropic nem com a OpenAI.
+
+### Validacao antes de concluir
+
+Depois de alterar codigo, o agente so encerra apos rodar os testes ou o build do projeto. Se mudou interface, abre a tela no Chrome, Edge ou Chromium instalado, com um perfil temporario e sem janela, e confere o print. A avaliacao visual depende de um modelo que leia imagens; sem ele, valem as verificacoes de erro, pagina em branco e conteudo cortado. Se nao der para validar, a resposta diz o que faltou. Para desligar: **Configuracoes > Validar antes de concluir**.
 
 ### Assinatura nos commits
 
@@ -575,6 +602,7 @@ Cada ferramenta pode ser habilitada ou desabilitada individualmente nas configur
 | `run_command` | Executa comandos no terminal com aprovacao dinamica |
 | `run_git` | Operacoes git com controle de seguranca por categoria |
 | `web_search` | Pesquisa na web via DuckDuckGo sem chave de API |
+| `check_page` | Abre uma tela local no Chrome ou Edge, tira um print e confere erros e visual |
 | `todo_update` | Atualiza o checklist de progresso visivel no chat |
 | `recall` | Consulta de novo a saida completa de uma etapa anterior da tarefa |
 | `use_skill` | Carrega as instrucoes de uma skill e le os arquivos de apoio dela |

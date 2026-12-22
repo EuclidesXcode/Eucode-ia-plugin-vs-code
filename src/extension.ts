@@ -1,12 +1,12 @@
 import * as vscode from 'vscode';
 import * as fs from 'fs';
 import * as path from 'path';
-import { detectContextWindow, callAIWithVision, checkConnection, checkAnthropicConnection, resolveModelId } from './services/api-client';
-import { buildHistorySummary, HistoryEntry } from './services/history-service';
+import { detectContextWindow, checkConnection, checkAnthropicConnection, resolveModelId } from './services/api-client';
+import { HistoryEntry } from './services/history-service';
 import { HistoryManagerService } from './services/HistoryManagerService';
 import { collectWorkspaceContext, collectDiagnostics, getDefaultCwd } from './workspace/context';
 import { detectCliHelpers } from './services/cli-helper';
-import { runAgentLoop, ConfirmWriteRequest, ConfirmCommandRequest, ConfirmCommandDecision, TodoItem, HybridActivityEvent } from './agent/loop';
+import { runAgentLoop, ConfirmWriteRequest, ConfirmCommandRequest, ConfirmCommandDecision, TodoItem, HybridActivityEvent, UserInput } from './agent/loop';
 import { SYSTEM_PROMPT } from './agent/prompt';
 import { loadSettings, saveSettings, buildApiEndpoint, buildAuthHeader, EucodeSettings, RagProvider } from './config/settings';
 import { EucodeInlineCompletionProvider } from './providers/inline-completion-provider';
@@ -33,10 +33,11 @@ class EucodeViewProvider implements vscode.WebviewViewProvider {
     private _pendingConfirms = new Map<string, (approved: boolean) => void>();
     private _pendingCommandConfirms = new Map<string, (decision: ConfirmCommandDecision) => void>();
     private _abortController: AbortController | null = null;
-    private _injectMessage: ((msg: string) => void) | null = null;
+    private _injectMessage: ((msg: UserInput) => void) | null = null;
     // Mensagens enviadas enquanto a tarefa ainda esta sendo preparada.
-    private _earlyMessages: string[] = [];
+    private _earlyMessages: UserInput[] = [];
     private _busy = false;
+    private _autoMode = false;
     private _windowFocused: boolean = true;
     private _voiceServer: VoiceServer | null = null;
     private _injectFromVoice: ((text: string, source: 'mobile' | 'webview') => void) | null = null;
@@ -232,7 +233,7 @@ class EucodeViewProvider implements vscode.WebviewViewProvider {
             // post a synthetic user_input message to the webview so the regular
             // flow takes over (renders the bubble, hits the LLM, etc).
             if (this._injectMessage) {
-                this._injectMessage(text);
+                this._injectMessage({ text });
             } else {
                 webviewView.webview.postMessage({ command: 'voice_text_received', text, source });
             }
@@ -362,6 +363,7 @@ class EucodeViewProvider implements vscode.WebviewViewProvider {
             }
 
             if (message?.command === 'webview_ready') {
+                webviewView.webview.postMessage({ command: 'auto_state', on: this._context.workspaceState.get<boolean>(AUTO_KEY, false) });
                 this._webview = webviewView.webview;
                 webviewView.webview.postMessage(this._skills.state());
                 if (this._showMcpWhenReady) {
@@ -400,6 +402,7 @@ class EucodeViewProvider implements vscode.WebviewViewProvider {
                     cliHelperName: this._settings.cliHelperName,
                     cliDetected: (await detectCliHelpers()).map(h => h.label),
                     signCommits: this._settings.signCommits,
+                    verifyBeforeDone: this._settings.verifyBeforeDone,
                     signCommitsSkip: this._settings.signCommitsSkip,
                     hybridEnabled: this._settings.hybridEnabled,
                     supportProvider: this._settings.supportProvider,
@@ -482,6 +485,7 @@ class EucodeViewProvider implements vscode.WebviewViewProvider {
                     ragEmbedModel: message.ragEmbedModel ?? this._settings.ragEmbedModel,
                     cliHelperMode: message.cliHelperMode ?? this._settings.cliHelperMode,
                     cliHelperName: message.cliHelperName ?? this._settings.cliHelperName,
+                    verifyBeforeDone: message.verifyBeforeDone ?? this._settings.verifyBeforeDone,
                     signCommits: message.signCommits ?? this._settings.signCommits,
                     signCommitsSkip: message.signCommitsSkip ?? this._settings.signCommitsSkip,
                     hybridEnabled: message.hybridEnabled ?? this._settings.hybridEnabled,
@@ -781,6 +785,14 @@ class EucodeViewProvider implements vscode.WebviewViewProvider {
                 return;
             }
 
+            // Liga ou desliga na hora, inclusive com a tarefa em andamento. A
+            // escolha vale para este projeto e sobrevive a recarga da janela.
+            if (message?.command === 'set_auto') {
+                this._autoMode = message.on === true;
+                await this._context.workspaceState.update(AUTO_KEY, this._autoMode);
+                return;
+            }
+
             if (message?.command === 'stop') {
                 this._abortController?.abort();
                 return;
@@ -793,10 +805,12 @@ class EucodeViewProvider implements vscode.WebviewViewProvider {
             const userMode: 'dev' | 'chat' = message.chatMode ? 'chat' : 'dev';
             if (this._busy) {
                 this._sessionHistory = this._historyManager.append(this._sessionHistory, { role: 'user', content: message.text, timestamp: Date.now(), mode: userMode });
-                if (this._injectMessage) { this._injectMessage(message.text); } else { this._earlyMessages.push(message.text); }
+                const input: UserInput = { text: message.text, image: message.image ?? undefined };
+                if (this._injectMessage) { this._injectMessage(input); } else { this._earlyMessages.push(input); }
                 return;
             }
             this._busy = true;
+            this._autoMode = !!message.autoMode;
             try {
                 this._sessionHistory = this._historyManager.append(this._sessionHistory, { role: 'user', content: message.text, timestamp: Date.now(), hasImage: !!message.image, mode: userMode });
 
@@ -818,162 +832,161 @@ class EucodeViewProvider implements vscode.WebviewViewProvider {
                 }
                 let response: string;
 
-                if (message.image?.base64) {
-                    notify('Analisando imagem...');
-                    const historySummary = buildHistorySummary(this._sessionHistory.slice(0, -1));
-                    const systemWithHistory = [SYSTEM_PROMPT, this._skills.instructionsFor(message.text, 8000), historySummary].filter(Boolean).join('\n\n');
-                    response = await callAIWithVision(endpoint, authHeaders, message.text, message.image.base64, message.image.mimeType, systemWithHistory, activeModel);
-                    this._sessionHistory = this._historyManager.append(this._sessionHistory, { role: 'assistant', content: response, timestamp: Date.now(), hasImage: true, imageSummary: response.slice(0, 300), mode: userMode });
-                } else {
-                    // CHAT mode skips workspace mapping entirely — no "Mapeando workspace",
-                    // no "Abertos no editor", no diagnostics. The conversation is meant
-                    // to be free-form and not tied to the project.
-                    const isChat = userMode === 'chat';
+                // CHAT mode skips workspace mapping entirely — no "Mapeando workspace",
+                // no "Abertos no editor", no diagnostics. The conversation is meant
+                // to be free-form and not tied to the project.
+                const isChat = userMode === 'chat';
 
-                    if (!isChat) {
-                        notify('Mapeando workspace...');
-                    }
-                    const ctx = isChat
-                        ? { openFiles: [], contextBlock: '', roots: [] as string[] }
-                        : collectWorkspaceContext();
-                    if (!isChat && ctx.openFiles.length > 0) {
-                        notify(`Abertos no editor: ${ctx.openFiles.map(f => f.name).join(', ')}`);
-                    }
-
-                    // Inclui diagnósticos do editor no bloco de contexto quando houver
-                    const diagnosticsBlock = isChat ? '' : collectDiagnostics();
-                    const fullContextBlock = [ctx.contextBlock, diagnosticsBlock].filter(Boolean).join('\n\n');
-
-                    if (!isChat) {
-                        await this._mcp.refresh(MCP_WAIT_MS);
-                        const { servers, errors } = this._mcp.getStatus();
-                        const down = servers.filter(s => s.state === 'error').map(s => s.name);
-                        if (down.length > 0) { notify(`MCP sem conexao: ${down.join(', ')}`); }
-                        if (errors.length > 0) { notify(`MCP: ${errors[0]}`); }
-                    }
-
-                    const defaultCwd = getDefaultCwd(ctx.roots);
-                    const notifyCommandStart = (cmd: string) => webviewView.webview.postMessage({ command: 'command_start', cmd });
-                    const notifyCommandOutput = (chunk: string) => webviewView.webview.postMessage({ command: 'command_output', chunk });
-                    const notifyCommandEnd = (exitCode: number) => webviewView.webview.postMessage({ command: 'command_end', exitCode });
-                    const notifyStatus = (s: string) => {
-                        notify(s);
-                        if (s.toLowerCase().includes('aguardando sua resposta')) {
-                            notifyUser('Processo rodando — aguardando sua resposta no chat', ['Abrir chat']);
-                        }
-                    };
-
-                    this._abortController = new AbortController();
-                    this._injectMessage = null;
-                    webviewView.webview.postMessage({ command: 'agent_running', running: true });
-
-                    const notifyStreamChunk = (text: string) =>
-                        webviewView.webview.postMessage({ command: 'stream_chunk', text });
-
-                    const notifyTelemetry = (metrics: { promptTokens: number; completionTokens: number; tokensPerSec: number; elapsedMs: number }) =>
-                        webviewView.webview.postMessage({ command: 'telemetry', ...metrics });
-
-                    const notifyLiveTelemetry = (tokens: number, tokensPerSec: number, elapsedMs: number) =>
-                        webviewView.webview.postMessage({ command: 'live_telemetry', tokens, tokensPerSec, elapsedMs });
-
-                    // Open the file the agent just wrote/edited in the editor so the
-                    // user sees the change live. Throttled per path — repeated touches
-                    // to the same file in quick succession only open once.
-                    const recentlyOpened = new Map<string, number>();
-                    const openFileInEditor = (absolutePath: string) => {
-                        const now = Date.now();
-                        const last = recentlyOpened.get(absolutePath) || 0;
-                        if (now - last < 1500) { return; }
-                        recentlyOpened.set(absolutePath, now);
-                        vscode.workspace.openTextDocument(absolutePath).then(
-                            doc => vscode.window.showTextDocument(doc, { preview: false, preserveFocus: true }),
-                            () => { /* file may not exist yet (race) — ignore */ }
-                        );
-                    };
-
-                    // Hybrid: when toggled on AND a key is configured, ship support
-                    // config + activity callback to the loop.
-                    const hybridConfig = (message.hybridMode && this._settings.supportApiKey)
-                        ? {
-                            enabled: true,
-                            provider: this._settings.supportProvider,
-                            apiKey: this._settings.supportApiKey,
-                            model: this._settings.supportModel,
-                        }
-                        : undefined;
-                    const notifyHybridActivity = (evt: HybridActivityEvent) =>
-                        webviewView.webview.postMessage({ command: 'hybrid_activity', ...evt });
-
-                    // Janela de contexto: a do usuario; senao a que o servidor local
-                    // carregou; senao o padrao do provedor.
-                    const configured = this._settings.contextTokenBudget;
-                    const contextBudget = clampContextBudget(configured > 0
-                        ? configured
-                        : await detectContextWindow(this._settings.provider, endpoint, authHeaders, activeModel)
-                            ?? defaultContextBudgetForProvider(this._settings.provider));
-
-                    const { cliHelperMode, cliHelperName } = this._settings;
-                    const cli = cliHelperMode === 'off' || userMode === 'chat' || !vscode.workspace.isTrusted ? undefined
-                        : (await detectCliHelpers()).find(h => cliHelperName === 'any' || h.name === cliHelperName);
-
-                    response = await runAgentLoop(
-                        message.text, fullContextBlock, defaultCwd, endpoint, authHeaders,
-                        this._sessionHistory, notifyStatus, notifyCommandStart, notifyCommandOutput, notifyCommandEnd,
-                        makeConfirmWrite(), makeConfirmCommand(), getDiagnostics,
-                        makeTodoUpdate(),
-                        activeModel, !!message.autoMode,
-                        this._abortController.signal,
-                        (handler) => {
-                            this._injectMessage = handler;
-                            this._earlyMessages.splice(0).forEach(handler);
-                        },
-                        this._settings.provider,
-                        this._settings.apiKey,
-                        this._settings.enabledTools,
-                        notifyStreamChunk,
-                        notifyTelemetry,
-                        this._settings.ragEnabled ? this._settings.ragEndpoint : undefined,
-                        this._settings.ragEnabled ? this._settings.ragCollection : undefined,
-                        notifyLiveTelemetry,
-                        openFileInEditor,
-                        hybridConfig,
-                        notifyHybridActivity,
-                        this._historyManager.getActiveId(),
-                        !!message.chatMode,
-                        this._settings.hybridIntensity,
-                        this._settings.projectIntelEnabled,
-                        this._settings.ragProvider,
-                        this._settings.ragEnabled ? this._settings.ragEmbedHost : undefined,
-                        this._settings.ragEnabled ? this._settings.ragEmbedModel : undefined,
-                        contextBudget,
-                        (name, toolArgs, output, success) => webviewView.webview.postMessage({ command: 'tool_result', name, args: toolArgs, output, success }),
-                        this._mcp,
-                        this._skills.access(() => webviewView.webview.postMessage(this._skills.state())),
-                        ctx.roots,
-                        {
-                            signSkip: this._settings.signCommits ? this._settings.signCommitsSkip : null,
-                            cliHelper: cli ? { cli, ask: this._settings.cliHelperMode === 'ask' } : undefined,
-                        }
-                    );
-                    this._abortController = null;
-                    this._injectMessage = null;
-                    webviewView.webview.postMessage({ command: 'agent_running', running: false });
-                    if (response && !response.startsWith('[INTERROMPIDO]')) {
-                        notifyUser('Tarefa concluida', ['Abrir chat']);
-                    }
-                    // [CONTINUE_BUTTON] e um sentinel de UI (o webview usa pra desenhar o
-                    // botao "Continuar") sem NENHUM significado para o modelo. Ele nunca
-                    // pode ir pro historico: buildMessagesFromHistory() reinjeta o texto
-                    // salvo aqui como contexto nas proximas rodadas, e um modelo local
-                    // pequeno que ve seu proprio turno anterior terminando nesse token
-                    // passa a imita-lo — leva a um loop degenerado repetindo a mesma
-                    // frase + "[CONTINUE_BUTTON]" ate esgotar os passos.
-                    const forHistory = response.replace(/\n*\[CONTINUE_BUTTON\]\s*$/, '');
-                    // Truncate long responses before saving to history to avoid inflating future prompts.
-                    const maxHistory = Math.min(4000, Math.max(400, Math.floor(contextBudget * 0.2)));
-                    const historySummary = forHistory.length > maxHistory ? forHistory.slice(0, maxHistory) + '...' : forHistory;
-                    this._sessionHistory = this._historyManager.append(this._sessionHistory, { role: 'assistant', content: historySummary, timestamp: Date.now(), mode: userMode });
+                if (!isChat) {
+                    notify('Mapeando workspace...');
                 }
+                const ctx = isChat
+                    ? { openFiles: [], contextBlock: '', roots: [] as string[] }
+                    : collectWorkspaceContext();
+                if (!isChat && ctx.openFiles.length > 0) {
+                    notify(`Abertos no editor: ${ctx.openFiles.map(f => f.name).join(', ')}`);
+                }
+
+                // Inclui diagnósticos do editor no bloco de contexto quando houver
+                const diagnosticsBlock = isChat ? '' : collectDiagnostics();
+                const fullContextBlock = [ctx.contextBlock, diagnosticsBlock].filter(Boolean).join('\n\n');
+
+                if (!isChat) {
+                    await this._mcp.refresh(MCP_WAIT_MS);
+                    const { servers, errors } = this._mcp.getStatus();
+                    const down = servers.filter(s => s.state === 'error').map(s => s.name);
+                    if (down.length > 0) { notify(`MCP sem conexao: ${down.join(', ')}`); }
+                    if (errors.length > 0) { notify(`MCP: ${errors[0]}`); }
+                }
+
+                const defaultCwd = getDefaultCwd(ctx.roots);
+                const notifyCommandStart = (cmd: string) => webviewView.webview.postMessage({ command: 'command_start', cmd });
+                const notifyCommandOutput = (chunk: string) => webviewView.webview.postMessage({ command: 'command_output', chunk });
+                const notifyCommandEnd = (exitCode: number) => webviewView.webview.postMessage({ command: 'command_end', exitCode });
+                const notifyStatus = (s: string) => {
+                    notify(s);
+                    if (s.toLowerCase().includes('aguardando sua resposta')) {
+                        notifyUser('Processo rodando — aguardando sua resposta no chat', ['Abrir chat']);
+                    }
+                };
+
+                this._abortController = new AbortController();
+                this._injectMessage = null;
+                webviewView.webview.postMessage({ command: 'agent_running', running: true });
+
+                const notifyStreamChunk = (text: string) =>
+                    webviewView.webview.postMessage({ command: 'stream_chunk', text });
+
+                const notifyTelemetry = (metrics: { promptTokens: number; completionTokens: number; tokensPerSec: number; elapsedMs: number }) =>
+                    webviewView.webview.postMessage({ command: 'telemetry', ...metrics });
+
+                const notifyLiveTelemetry = (tokens: number, tokensPerSec: number, elapsedMs: number) =>
+                    webviewView.webview.postMessage({ command: 'live_telemetry', tokens, tokensPerSec, elapsedMs });
+
+                // Open the file the agent just wrote/edited in the editor so the
+                // user sees the change live. Throttled per path — repeated touches
+                // to the same file in quick succession only open once.
+                const recentlyOpened = new Map<string, number>();
+                const openFileInEditor = (absolutePath: string) => {
+                    const now = Date.now();
+                    const last = recentlyOpened.get(absolutePath) || 0;
+                    if (now - last < 1500) { return; }
+                    recentlyOpened.set(absolutePath, now);
+                    vscode.workspace.openTextDocument(absolutePath).then(
+                        doc => vscode.window.showTextDocument(doc, { preview: false, preserveFocus: true }),
+                        () => { /* file may not exist yet (race) — ignore */ }
+                    );
+                };
+
+                // Hybrid: when toggled on AND a key is configured, ship support
+                // config + activity callback to the loop.
+                const hybridConfig = (message.hybridMode && this._settings.supportApiKey)
+                    ? {
+                        enabled: true,
+                        provider: this._settings.supportProvider,
+                        apiKey: this._settings.supportApiKey,
+                        model: this._settings.supportModel,
+                    }
+                    : undefined;
+                const notifyHybridActivity = (evt: HybridActivityEvent) =>
+                    webviewView.webview.postMessage({ command: 'hybrid_activity', ...evt });
+
+                // Janela de contexto: a do usuario; senao a que o servidor local
+                // carregou; senao o padrao do provedor.
+                const configured = this._settings.contextTokenBudget;
+                // O valor informado nunca passa do que esta carregado de verdade: o
+                // LM Studio pode recarregar o modelo com uma janela menor.
+                const loaded = await detectContextWindow(this._settings.provider, endpoint, authHeaders, activeModel);
+                const contextBudget = clampContextBudget(configured > 0
+                    ? Math.min(configured, loaded ?? configured)
+                    : loaded ?? defaultContextBudgetForProvider(this._settings.provider));
+
+                const { cliHelperMode, cliHelperName } = this._settings;
+                const cli = cliHelperMode === 'off' || userMode === 'chat' || !vscode.workspace.isTrusted ? undefined
+                    : (await detectCliHelpers()).find(h => cliHelperName === 'any' || h.name === cliHelperName);
+
+                response = await runAgentLoop(
+                    message.text, fullContextBlock, defaultCwd, endpoint, authHeaders,
+                    this._sessionHistory, notifyStatus, notifyCommandStart, notifyCommandOutput, notifyCommandEnd,
+                    makeConfirmWrite(), makeConfirmCommand(), getDiagnostics,
+                    makeTodoUpdate(),
+                    activeModel, !!message.autoMode,
+                    this._abortController.signal,
+                    (handler) => {
+                        this._injectMessage = handler;
+                        this._earlyMessages.splice(0).forEach(handler);
+                    },
+                    this._settings.provider,
+                    this._settings.apiKey,
+                    this._settings.enabledTools,
+                    notifyStreamChunk,
+                    notifyTelemetry,
+                    this._settings.ragEnabled ? this._settings.ragEndpoint : undefined,
+                    this._settings.ragEnabled ? this._settings.ragCollection : undefined,
+                    notifyLiveTelemetry,
+                    openFileInEditor,
+                    hybridConfig,
+                    notifyHybridActivity,
+                    this._historyManager.getActiveId(),
+                    !!message.chatMode,
+                    this._settings.hybridIntensity,
+                    this._settings.projectIntelEnabled,
+                    this._settings.ragProvider,
+                    this._settings.ragEnabled ? this._settings.ragEmbedHost : undefined,
+                    this._settings.ragEnabled ? this._settings.ragEmbedModel : undefined,
+                    contextBudget,
+                    (name, toolArgs, output, success, image) => webviewView.webview.postMessage({ command: 'tool_result', name, args: toolArgs, output, success, image }),
+                    this._mcp,
+                    this._skills.access(() => webviewView.webview.postMessage(this._skills.state())),
+                    ctx.roots,
+                    {
+                        windowLimit: configured > 0 ? configured : undefined,
+                        windowUnknown: loaded === null,
+                        image: message.image?.base64 ? message.image : undefined,
+                        verify: this._settings.verifyBeforeDone,
+                        isAuto: () => this._autoMode,
+                        signSkip: this._settings.signCommits ? this._settings.signCommitsSkip : null,
+                        cliHelper: cli ? { cli, ask: this._settings.cliHelperMode === 'ask' } : undefined,
+                    }
+                );
+                this._abortController = null;
+                this._injectMessage = null;
+                webviewView.webview.postMessage({ command: 'agent_running', running: false });
+                if (response && !response.startsWith('[INTERROMPIDO]')) {
+                    notifyUser(response.includes('[CONTINUE_BUTTON]') ? 'A tarefa parou de avancar' : 'Tarefa concluida', ['Abrir chat']);
+                }
+                // [CONTINUE_BUTTON] e um sentinel de UI (o webview usa pra desenhar o
+                // botao "Continuar") sem NENHUM significado para o modelo. Ele nunca
+                // pode ir pro historico: buildMessagesFromHistory() reinjeta o texto
+                // salvo aqui como contexto nas proximas rodadas, e um modelo local
+                // pequeno que ve seu proprio turno anterior terminando nesse token
+                // passa a imita-lo — leva a um loop degenerado repetindo a mesma
+                // frase + "[CONTINUE_BUTTON]" ate esgotar os passos.
+                const forHistory = response.replace(/\n*\[CONTINUE_BUTTON\]\s*$/, '');
+                // Truncate long responses before saving to history to avoid inflating future prompts.
+                const maxHistory = Math.min(4000, Math.max(400, Math.floor(contextBudget * 0.2)));
+                const historySummary = forHistory.length > maxHistory ? forHistory.slice(0, maxHistory) + '...' : forHistory;
+                this._sessionHistory = this._historyManager.append(this._sessionHistory, { role: 'assistant', content: historySummary, timestamp: Date.now(), mode: userMode });
 
                 webviewView.webview.postMessage({ command: 'agent_response', text: response, mode: userMode });
             } catch (e) {
@@ -984,8 +997,8 @@ class EucodeViewProvider implements vscode.WebviewViewProvider {
                 this._busy = false;
                 this._injectMessage = null;
                 this._abortController = null;
-                // So sobra algo aqui em pedidos com imagem, que nao tem etapas.
-                const leftover = this._earlyMessages.splice(0).join('\n');
+                // So sobra algo aqui se a tarefa falhou antes de comecar.
+                const leftover = this._earlyMessages.splice(0).map(m => m.text).join('\n');
                 if (leftover) { webviewView.webview.postMessage({ command: 'voice_text_received', text: leftover }); }
             }
         }, undefined, this._context.subscriptions);
@@ -994,6 +1007,7 @@ class EucodeViewProvider implements vscode.WebviewViewProvider {
 
 // Quanto uma mensagem espera por servidores MCP que ainda estao conectando.
 const MCP_WAIT_MS = 8000;
+const AUTO_KEY = 'eucode.autoMode';
 const MCP_TRUSTED_KEY = 'eucode.mcpTrustedServers';
 
 const MCP_SAMPLE = `{

@@ -17,6 +17,7 @@ export interface AIResponse {
     partialText?: string;
     errorReason?: 'rate_limit' | 'context_too_large' | 'auth' | 'timeout' | 'connection' | 'server_error' | 'unknown';
     errorDetail?: string;
+    overflow?: { requested?: number; window?: number };
 }
 
 // Tolerantly parses a JSON chunk that may have junk appended (a second
@@ -67,6 +68,23 @@ export function stripSpecialTokens(text: string): string {
     return text.replace(SPECIAL_TOKEN_RE, '').trim();
 }
 
+// Conexao recusada em "localhost" chega como AggregateError, com a mensagem
+// vazia: o motivo esta em `code` e nos erros internos (IPv6 e IPv4).
+export function describeError(error: unknown): string {
+    if (!(error instanceof Error)) { return String(error); }
+    const e = error as Error & { code?: string; errors?: unknown[] };
+    return e.message || e.errors?.map(describeError).join('; ') || e.code || e.name;
+}
+
+/** Tamanho do pedido e da janela, quando o servidor informa ao recusar por tamanho. */
+export function parseOverflow(raw: string): { requested?: number; window?: number } {
+    const num = (re: RegExp) => { const n = Number(raw.match(re)?.slice(1).find(Boolean)); return n > 0 ? n : undefined; };
+    return {
+        requested: num(/request \((\d+) tokens\)|n_prompt_tokens\W{1,4}(\d+)|n_keep: ?(\d+)|resulted in (\d+)|too long: (\d+)/i),
+        window: num(/context size \((\d+)|n_ctx\W{1,4}(\d+)|context length is (\d+)|> (\d+) maximum/i),
+    };
+}
+
 // Maps a raw error message from the HTTP layer into a structured reason.
 // Used by both callAI and callAnthropicAI to produce consistent diagnostics.
 export function classifyApiError(rawMessage: string): { reason: AIResponse['errorReason']; userMessage: string } {
@@ -75,19 +93,20 @@ export function classifyApiError(rawMessage: string): { reason: AIResponse['erro
         return { reason: 'rate_limit', userMessage: 'Limite de chamadas atingido no provedor (rate limit). Aguarde alguns segundos e tente novamente, ou troque para outro provedor.' };
     }
     if (/context.{0,20}(length|window|too large|size|overflow)|overflows|n_ctx|exceeds? .{0,20}(max|maximum) (tokens|context)|prompt is too long|token limit/.test(m)) {
-        return { reason: 'context_too_large', userMessage: 'A conversa excedeu o limite de tokens do modelo. Inicie uma nova sessao ou reduza arquivos abertos no editor.' };
+        return { reason: 'context_too_large', userMessage: 'O pedido nao coube na janela de contexto do modelo.' };
     }
     if (/\b401\b|\b403\b|unauthorized|forbidden|invalid api key|authentication/.test(m)) {
         return { reason: 'auth', userMessage: 'API key invalida ou sem permissao. Verifique a configuracao do provedor.' };
+    }
+    // Antes de timeout e conexao: o motor do LM Studio caiu, mas o servidor responde.
+    if (/compute error|engine protocol|\bterminated\b|bad allocation|model.{0,20}(crashed|unloaded)|predict stream|out of memory|oom|failed to (load|run) model/.test(m)) {
+        return { reason: 'server_error', userMessage: 'O modelo local falhou ao gerar a resposta (erro de compute no LM Studio). Isso costuma ser falta de memoria (VRAM/RAM) ou o modelo instavel. Tente: recarregar o modelo no LM Studio, usar um quant menor, ou reduzir o contexto.' };
     }
     if (/timeout|timed out|etimedout/.test(m)) {
         return { reason: 'timeout', userMessage: 'O modelo demorou demais para responder (timeout). Tente novamente — em modelos locais, verifique a memoria disponivel.' };
     }
     if (/econnrefused|enotfound|network|fetch failed|socket hang up|connection (reset|refused|closed)/.test(m)) {
         return { reason: 'connection', userMessage: 'Nao foi possivel conectar ao provedor. Verifique se o LM Studio esta rodando ou se ha internet.' };
-    }
-    if (/compute error|engine protocol|predict stream|out of memory|oom|failed to (load|run) model/.test(m)) {
-        return { reason: 'server_error', userMessage: 'O modelo local falhou ao gerar a resposta (erro de compute no LM Studio). Isso costuma ser falta de memoria (VRAM/RAM) ou o modelo instavel. Tente: recarregar o modelo no LM Studio, usar um quant menor, ou reduzir o contexto.' };
     }
     if (/\b5\d\d\b|internal server error|bad gateway|service unavailable/.test(m)) {
         return { reason: 'server_error', userMessage: 'Erro no servidor do provedor. Tente novamente em instantes.' };
@@ -157,12 +176,18 @@ function request(url: string, method: string, body: unknown, headers: Record<str
     });
 }
 
+/** Esperas do stream, em ms: ate o 1o token, entre pedacos, e entre avisos de demora. */
+export const STREAM_WAITS = { first: 900_000, idle: 120_000, notice: 30_000 };
+// Texto, raciocinio ou ferramenta de verdade. O evento inicial, so com o papel, nao conta.
+const FIRST_TOKEN = /"(?:content|reasoning_content|reasoning|arguments|name)"\s*:\s*"[^"]/;
+
 function requestStream(
     url: string,
     body: unknown,
     headers: Record<string, string>,
     signal: AbortSignal | undefined,
-    onLine: (line: string) => void
+    onLine: (line: string) => void,
+    onWaiting?: (seconds: number) => void
 ): Promise<void> {
     return new Promise((resolve, reject) => {
         if (signal?.aborted) { return reject(new Error('ABORTED')); }
@@ -189,18 +214,29 @@ function requestStream(
         // intermitente, sempre em prompts maiores. Aqui o timer e RE-ARMADO a
         // cada chunk (inclusive keepalives ": keepalive" que o MLX envia durante
         // o processamento), entao so dispara se o servidor ficar REALMENTE mudo.
-        const IDLE_TIMEOUT_MS = 120000; // 2 min sem NENHUM byte = servidor travado
+        //
+        // Antes do 1o token o silencio e normal: o servidor local le o pedido
+        // inteiro sem mandar nada, e com pouca memoria isso passa de 2 minutos.
+        // Endereco http = servidor local; na nuvem vale sempre o limite curto.
+        const local = parsed.protocol === 'http:';
+        const t0 = Date.now();
+        let started = !local;
+        const notice = local && onWaiting ? setInterval(() => onWaiting(Math.round((Date.now() - t0) / 1000)), STREAM_WAITS.notice) : null;
         let idleTimer: NodeJS.Timeout | null = null;
         let settled = false;
-        const clearIdle = () => { if (idleTimer) { clearTimeout(idleTimer); idleTimer = null; } };
+        const stopNotice = () => { if (notice) { clearInterval(notice); } };
+        const clearTimer = () => { if (idleTimer) { clearTimeout(idleTimer); idleTimer = null; } };
+        const clearIdle = () => { clearTimer(); stopNotice(); };
         const armIdle = (req: http.ClientRequest) => {
-            clearIdle();
+            clearTimer();
+            const wait = started ? STREAM_WAITS.idle : STREAM_WAITS.first;
             idleTimer = setTimeout(() => {
+                stopNotice();
                 if (settled) { return; }
                 settled = true;
                 req.destroy();
-                reject(new Error('Timeout: o modelo ficou mais de 120s sem responder (servidor local travado ou sem memoria?).'));
-            }, IDLE_TIMEOUT_MS);
+                reject(new Error('Timeout: o modelo ficou mais de ' + Math.round(wait / 1000) + 's sem responder (servidor local travado ou sem memoria?).'));
+            }, wait);
         };
         const req = transport.request(options, (res) => {
             armIdle(req);
@@ -250,8 +286,10 @@ function requestStream(
                 onLine(rawLine);
             };
             res.on('data', (chunk: Buffer) => {
+                const part = chunk.toString('utf8');
+                if (!started && FIRST_TOKEN.test(part)) { started = true; stopNotice(); }
                 armIdle(req); // atividade recebida (inclui keepalives) → re-arma
-                buf += chunk.toString('utf8');
+                buf += part;
                 const lines = buf.split('\n');
                 buf = lines.pop() ?? '';
                 for (const line of lines) { dispatchLine(line); }
@@ -275,6 +313,7 @@ function requestStream(
         req.on('error', (e) => { clearIdle(); if (!settled) { settled = true; reject(e instanceof Error ? e : new Error(String(e))); } });
         req.write(payload);
         req.end();
+        armIdle(req);
     });
 }
 
@@ -356,6 +395,25 @@ export async function detectContextWindow(provider: string, endpoint: string, au
     return null;
 }
 
+// O servidor local diz que o modelo NAO le imagens? Alguns aceitam a imagem e a
+// ignoram, e a "leitura" sairia inventada. Sem informacao, vale tentar.
+export async function modelIsBlind(provider: string, endpoint: string, authHeaders: Record<string, string>, model: string): Promise<boolean> {
+    const base = endpoint.replace('/v1/chat/completions', '');
+    try {
+        if (provider === 'lmstudio') {
+            const json = await getJson(`${base}/api/v0/models`, authHeaders, 2000);
+            const loaded = (json?.data ?? []).filter((m: any) => m?.state === 'loaded' && m?.type !== 'embeddings');
+            const found = loaded.find((m: any) => m.id === model || String(m.id).endsWith(`/${model}`)) ?? (loaded.length === 1 ? loaded[0] : undefined);
+            return found?.type === 'llm';
+        }
+        if (provider === 'ollama') {
+            const json = await request(`${base}/api/show`, 'POST', { model }, authHeaders, 2000) as any;
+            return Array.isArray(json?.capabilities) && !json.capabilities.includes('vision');
+        }
+    } catch { /* tenta assim mesmo */ }
+    return false;
+}
+
 async function fetchModelIds(endpoint: string, authHeaders: Record<string, string>): Promise<string[]> {
     const base = endpoint.replace('/v1/chat/completions', '');
     try {
@@ -408,7 +466,11 @@ export async function callAI(
     model: string,
     signal?: AbortSignal,
     onChunk?: (text: string) => void,
-    onLiveTelemetry?: (tokens: number, tokensPerSec: number, elapsedMs: number) => void
+    onLiveTelemetry?: (tokens: number, tokensPerSec: number, elapsedMs: number) => void,
+    // Pede resposta direta, sem raciocinio (LM Studio).
+    direct: boolean = false,
+    // Chamado de tempos em tempos enquanto o servidor local ainda nao comecou a responder.
+    onWaiting?: (seconds: number) => void
 ): Promise<AIResponse> {
     const formattedTools = tools.map(t => ({
         type: 'function',
@@ -417,6 +479,7 @@ export async function callAI(
 
     // Lista vazia com tool_choice e recusada por alguns servidores.
     const toolFields = formattedTools.length > 0 ? { tools: formattedTools, tool_choice: 'auto' } : {};
+    const effort = direct ? { reasoning_effort: 'none' } : {};
 
     // Streaming state lifted to outer scope so the catch block can recover
     // any partial text that was already produced before the stream broke.
@@ -439,7 +502,7 @@ export async function callAI(
             let streamError: Error | null = null;
 
             await requestStream(endpoint, {
-                model, messages, ...toolFields, stream: true, stream_options: { include_usage: true },
+                model, messages, ...toolFields, ...effort, stream: true, stream_options: { include_usage: true },
             }, authHeaders, signal, (line) => {
                 if (!line.startsWith('data: ')) { return; }
                 const data = line.slice(6).trim();
@@ -487,7 +550,7 @@ export async function callAI(
                         if (tc.function?.arguments) { toolArgsRaw += tc.function.arguments; }
                     }
                 } catch { /* malformed chunk */ }
-            });
+            }, onWaiting);
 
             // Erro sinalizado dentro do stream — propaga para o catch externo,
             // que retorna __INFRA_ERROR__ com a mensagem classificada.
@@ -511,7 +574,7 @@ export async function callAI(
         } else {
             // ── Non-streaming path (fallback) ──
             const data = await request(endpoint, 'POST', {
-                model, messages, ...toolFields,
+                model, messages, ...toolFields, ...effort,
             }, authHeaders, 600000, signal) as any;
 
             const message = data?.choices?.[0]?.message;
@@ -530,7 +593,11 @@ export async function callAI(
         if (error instanceof Error && error.message === 'ABORTED') {
             return { responseText: '__ABORTED__' };
         }
-        const rawMessage = error instanceof Error ? error.message : String(error);
+        const rawMessage = describeError(error);
+        // Modelo ou versao que nao aceita desligar o raciocinio.
+        if (direct && !textAcc && /reasoning/i.test(rawMessage)) {
+            return callAI(endpoint, authHeaders, messages, tools, model, signal, onChunk, onLiveTelemetry, false, onWaiting);
+        }
         const { reason, userMessage } = classifyApiError(rawMessage);
         console.error('[API] Falha ao chamar o LLM:', { reason, rawMessage, partialLen: textAcc.length });
         return {
@@ -538,6 +605,7 @@ export async function callAI(
             partialText: stripSpecialTokens(textAcc),
             errorReason: reason,
             errorDetail: userMessage,
+            ...(reason === 'context_too_large' ? { overflow: parseOverflow(rawMessage) } : {}),
         };
     }
 }
@@ -674,7 +742,7 @@ export async function callAnthropicAI(
         if (error instanceof Error && error.message === 'ABORTED') {
             return { responseText: '__ABORTED__' };
         }
-        const rawMessage = error instanceof Error ? error.message : String(error);
+        const rawMessage = describeError(error);
         const { reason, userMessage } = classifyApiError(rawMessage);
         console.error('[API Anthropic] Falha:', { reason, rawMessage, partialLen: textAcc.length });
         return {
@@ -682,44 +750,7 @@ export async function callAnthropicAI(
             partialText: stripSpecialTokens(textAcc),
             errorReason: reason,
             errorDetail: userMessage,
+            ...(reason === 'context_too_large' ? { overflow: parseOverflow(rawMessage) } : {}),
         };
-    }
-}
-
-export async function callAIWithVision(
-    endpoint: string,
-    authHeaders: Record<string, string>,
-    userText: string,
-    imageBase64: string,
-    imageMimeType: string,
-    systemContent: string,
-    model: string
-): Promise<string> {
-    try {
-        const data = await request(endpoint, 'POST', {
-            model,
-            messages: [
-                { role: 'system', content: systemContent },
-                {
-                    role: 'user',
-                    content: [
-                        { type: 'text', text: userText },
-                        { type: 'image_url', image_url: { url: `data:${imageMimeType};base64,${imageBase64}` } },
-                    ],
-                },
-            ],
-            temperature: 0.2,
-        }, authHeaders, 600000) as any;
-
-        const content = data?.choices?.[0]?.message?.content || '';
-
-        const cleaned = content
-            .replace(/^(minha resposta|vou descrever|vou analisar|como sou|devo responder|meu papel)[^\n]*\n?/gim, '')
-            .replace(/^(note que|observa[cç][aã]o|an[aá]lise|estrat[eé]gia)[^\n]*\n?/gim, '')
-            .trim();
-
-        return cleaned || 'Nao foi possivel analisar a imagem.';
-    } catch (error) {
-        return `ERRO ao analisar imagem: ${error instanceof Error ? error.message : String(error)}`;
     }
 }

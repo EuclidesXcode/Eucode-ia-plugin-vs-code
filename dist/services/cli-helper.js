@@ -33,7 +33,7 @@ var __importStar = (this && this.__importStar) || (function () {
     };
 })();
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.delegateTool = exports.DELEGATE = void 0;
+exports.delegateTool = exports.DELEGATE = exports.cliPaused = void 0;
 exports.detectCliHelpers = detectCliHelpers;
 exports.runCliHelper = runCliHelper;
 const fs = __importStar(require("fs"));
@@ -42,11 +42,17 @@ const path = __importStar(require("path"));
 const mcp_client_1 = require("./mcp-client");
 const shell_tools_1 = require("../tools/shell-tools");
 const LABELS = { claude: 'Claude Code', codex: 'Codex' };
-const TIMEOUT_MS = 20 * 60 * 1000;
+// Limite de uso da conta: nao adianta tentar de novo a cada mensagem.
+const LIMIT_RE = /(usage|session|weekly|5-hour|opus|sonnet) limit|limit reached|hit your .{0,20}limit|rate.?limit|too many requests|\b429\b|quota|out of (credits|extra usage)|credit balance/i;
+const PAUSE_MS = 30 * 60 * 1000;
+const pausedUntil = new Map();
+const cliPaused = (helper) => (pausedUntil.get(helper.command) ?? 0) > Date.now();
+exports.cliPaused = cliPaused;
+const TIMEOUT_MS = 45 * 60 * 1000; // agora ele tambem recebe tarefas inteiras
 exports.DELEGATE = 'delegate_task';
 const delegateTool = (label) => ({
     name: exports.DELEGATE,
-    description: `Entrega uma parte pesada do trabalho ao ${label}, que le e altera os arquivos do projeto. Use para funcionalidade em varios arquivos, refatoracao grande ou erro que resistiu a duas tentativas. Nao use para leitura ou ajuste simples.`,
+    description: `Apoio do ${label} para uma parte grande demais: muda varios arquivos de uma vez, ou erro que resistiu a duas tentativas. O resto do trabalho e seu.`,
     parameters: {
         type: 'object',
         properties: {
@@ -107,9 +113,17 @@ async function runCliHelper(helper, prompt, cwd, opts = {}) {
             settled = true;
             clearTimeout(timer);
             opts.signal?.removeEventListener('abort', onAbort);
+            // O aviso de limite tambem pode vir como resposta comum.
+            if (!error && files.size === 0 && text.length < 300 && LIMIT_RE.test(text)) {
+                error = text;
+            }
             const failure = forced || error || (finished ? '' : stderr.trim().slice(-600) || 'terminou sem responder');
             const needsLogin = !!failure && /not logged in|\/login|unauthorized|\b401\b|authenticat|codex login/i.test(failure);
-            resolve({ text: text.trim(), files: [...files], ...(failure ? { error: failure } : {}), ...(needsLogin ? { needsLogin } : {}) });
+            const limited = !!failure && !forced && !needsLogin && LIMIT_RE.test(failure);
+            if (limited) {
+                pausedUntil.set(helper.command, Date.now() + PAUSE_MS);
+            }
+            resolve({ text: text.trim(), files: [...files], ...(failure ? { error: failure } : {}), ...(needsLogin ? { needsLogin } : {}), ...(limited ? { limited } : {}) });
         };
         const stop = (why) => { (0, mcp_client_1.killTree)(child); finish(why); };
         const onAbort = () => stop('cancelado');

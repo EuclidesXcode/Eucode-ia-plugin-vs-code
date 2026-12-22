@@ -1,5 +1,62 @@
 # Changelog
 
+## 1.5.0
+
+- **Tarefas grandes vao para o CLI** — com o Reforco por CLI ligado, cada tarefa recebe uma nota de 1 a 10 pelo tamanho. Acima de 7, o Claude Code ou o Codex faz o trabalho e o modelo local confere com build e testes
+- **A nota acompanha o trabalho** — ela e recalculada a cada passo, com o plano, os arquivos alterados e o tempo gasto. Uma tarefa que se mostra grande passa para o CLI no meio, com o que ja foi feito
+- **Voce ve o motivo** — a nota e as razoes aparecem no chat e no pedido de aprovacao
+- **Voce decide** — escreva "usa o Claude" para entregar uma tarefa menor, ou "nao use o Claude" para manter tudo local. Com o reforco desligado, nada muda
+- O CLI agora tem ate 45 minutos por tarefa (antes, 20)
+
+## 1.4.2
+
+- **Correcao: "O modelo demorou demais para responder"** — o Eucode desistia depois de 2 minutos, mesmo com o modelo local ainda lendo o pedido. Agora ele espera ate 15 minutos pelo inicio da resposta, e voce pode parar quando quiser
+- **Aviso de lentidao** — durante a espera, mostra ha quanto tempo o modelo esta lendo o pedido. Se a janela carregada for grande demais para a memoria, diz o tamanho e o que ajustar no LM Studio
+
+## 1.4.1
+
+- **AUTO de volta a vista** — o botao **Auto** fica na barra da caixa de mensagem: um clique e o agente edita e executa sem pedir aprovacao. Antes estava escondido dentro do botao Dev
+- **Vale na hora** — ligar ou desligar funciona tambem com a tarefa em andamento
+- **Fica ligado** — a escolha e lembrada por projeto, mesmo depois de recarregar a janela
+- **Aceitar tudo (AUTO)** — novo botao no cartao de aprovacao: aceita a alteracao e liga o AUTO
+- **Continuar tarefa** agora respeita o botao Auto; antes ligava o AUTO sem avisar
+
+## 1.4.0
+
+- **NOVO: a tarefa continua sozinha ate terminar** — contexto cheio ou limite de passos nao param mais o trabalho nem pedem clique, em qualquer modo. O agente salva o contexto base, recomeca a partir dele e segue enquanto houver avanco
+- **Trabalho travado muda de estrategia** — sem avanco, ele recomeca com o contexto limpo, aciona o apoio do Claude Code ou do Codex quando disponivel e tenta passos menores. So para depois de rodadas seguidas sem avancar, dizendo o que concluiu e o que falta
+- **Nao encerra com itens em aberto** — a lista e cobrada ate ser concluida, e "posso continuar?" recebe "sim" sozinho. Perguntas de verdade continuam chegando a voce
+- **Resumos mais rapidos no LM Studio** — os resumos do contexto sao pedidos sem raciocinio. O mesmo vale depois de uma resposta vazia, que costuma ser o modelo gastando a janela pensando
+- **Espera o modelo voltar** — se o LM Studio cair no meio da tarefa, o agente tenta de novo por cerca de 3 minutos antes de desistir
+- **Correcao: aprovacao a toa** — uma edicao que nao se aplica ao arquivo volta para o modelo, sem parar a tarefa para voce aprovar
+
+## 1.3.0
+
+- **Correcao: "A conversa excedeu o limite de tokens"** — com janela pequena, as instrucoes, ferramentas, erros do editor e historico ja quase enchiam o contexto, e so as etapas da tarefa eram resumidas. Agora o pedido e ajustado antes de cada envio: sai primeiro o que ajuda menos, e a sua mensagem nunca e descartada. Se o servidor recusar, o agente le o tamanho real na resposta, ajusta e tenta de novo
+- **Correcao: resposta como se voce nao tivesse escrito nada** — o LM Studio pode cortar o meio de um pedido grande demais sem avisar, e a sua mensagem podia ir junto. O ajuste antes do envio evita isso
+- **NOVO: contexto reiniciado sem perder a base** — quando resumir nao basta, a conversa recomeca com o pedido, a lista de tarefas, os fatos descobertos e o que ja foi feito, e a tarefa continua
+- **NOVO: contexto base no MCP de memoria** — com o servidor `memory` ligado, esse contexto e salvo nele, em um registro por projeto. Em uma conversa nova, "continue de onde parou" recupera o registro
+- **O modelo local faz o trabalho; o CLI e so apoio** — o Claude Code ou o Codex so e oferecido em trabalho grande, quando voce pede ou depois de erros repetidos. Se ele falhar ou atingir o limite de uso, o modelo local assume na hora, e o CLI fica 30 minutos fora
+- **Janela de contexto sempre atual** — o LM Studio pode recarregar o modelo com outro tamanho depois de uma queda. O Eucode percebe, inclusive no meio da tarefa, e o valor informado nas configuracoes nunca passa do que esta carregado
+- **Correcao: queda do motor do LM Studio** ("terminated") agora tambem e tentada de novo
+- **Correcao: validacao de pagina estatica** — mudou um `.js` ou `.css`, o agente confere a pagina que o usa, sem deixar um servidor aberto
+- **Historico mais limpo** — avisos de erro e chamadas de ferramenta cruas nao voltam mais para o modelo
+
+## 1.2.0
+
+- **NOVO: o agente valida antes de entregar** — depois de alterar codigo, ele roda os testes, a checagem de tipos ou o build do projeto; sem nada disso, executa o que mudou. Se algo falhar, corrige e valida de novo. Se terminar sem validar, a resposta avisa. Da para desligar em Configuracoes > Validar antes de concluir
+- **NOVO: confere a tela com um print** — quando a mudanca e de interface, o agente abre a pagina no Chrome ou Edge instalado, sem janela, tira um print, que fica nas etapas da tarefa, e verifica erros de console e de rede, pagina em branco, imagem quebrada e conteudo cortado. Modelos com visao tambem avaliam o print. Se precisar, sobe o servidor do projeto, com a mesma aprovacao dos comandos, e encerra no fim. So abre `localhost` e arquivos do projeto
+- **NOVO: todo plano vira checklist** — se o modelo escrever o plano no texto e comecar a trabalhar, as etapas viram a lista fixa embaixo. O agente e lembrado de marcar cada item durante a execucao
+- **Correcao: print enviado quebrava na primeira tentativa** — mensagens com imagem iam por um caminho sem ferramentas, e a tentativa do modelo de ler um arquivo aparecia crua no chat (`<|tool_call>call:read_file...`). Agora a imagem segue pelo agente completo, tambem no meio de uma tarefa. Chamadas escritas como texto no formato do Gemma sao reconhecidas, e as cortadas sao refeitas
+- **Correcao: falha momentanea do modelo local encerrava a tarefa** — em erro do servidor, como falta de memoria no LM Studio, o agente tenta de novo ate duas vezes, do ponto em que parou
+- **Correcao: agente girava sem avancar** — depois de uma edicao que nao casava com o arquivo, o modelo relia e reenviava a mesma lista. Agora o erro ja traz o conteudo atual, e reenviar a lista sem mudanca devolve o proximo passo
+- **Correcao: AUTO insistia em build que nao existe** — em projeto sem teste nem build, o agente era cobrado varias vezes. Instalar um pacote com "test" no nome tambem deixou de contar como teste
+
+## 1.1.1
+
+- **Checklist fixo embaixo** — a lista de tarefas fica presa logo acima da caixa de mensagem enquanto o agente trabalha, com a contagem do que ja foi feito. Clicar no titulo recolhe a lista. No fim, ela vai para a conversa, junto da resposta
+- **Correcao: erro sem explicacao** — com o LM Studio desligado, o chat mostrava "Erro ao chamar o modelo. Detalhe:" e nada mais. Agora diz que nao conseguiu conectar
+
 ## 1.1.0
 
 - **NOVO: reforco do Claude Code ou do Codex** — se um deles estiver instalado, o agente local entrega a ele as partes pesadas da tarefa, ou pede ajuda sozinho quando um comando falha tres vezes seguidas ou ele trava. O andamento aparece na linha de atividade, e o agente local segue com os comandos e a verificacao
