@@ -1,42 +1,90 @@
 import { spawn } from 'child_process';
 import * as path from 'path';
 import * as fs from 'fs';
+import { splitCommandLine } from '../services/mcp-config-store';
+import { isSensitivePath } from '../services/path-access';
+import { getIgnorePatterns, isIgnored } from '../utils/ignore';
 
-// Fallback de busca em JS puro (sem shell/ripgrep) — usado quando nem rg nem
-// grep respondem (ex: Windows sem essas ferramentas). Mantem a busca portavel.
 const SEARCH_EXTS = new Set([
-    '.ts', '.tsx', '.js', '.jsx', '.py', '.go', '.rs', '.java', '.dart',
-    '.c', '.cpp', '.cs', '.rb', '.php', '.swift', '.kt', '.vue', '.svelte',
+    '.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.py', '.go', '.rs', '.java', '.dart',
+    '.c', '.h', '.cpp', '.hpp', '.cs', '.rb', '.php', '.swift', '.kt', '.vue', '.svelte', '.lua', '.scala',
+    '.html', '.css', '.scss', '.sql', '.json', '.xml', '.yml', '.yaml', '.toml', '.ini', '.properties',
+    '.gradle', '.md', '.txt', '.csv', '.sh', '.ps1', '.bat',
 ]);
 const SEARCH_IGNORED_DIRS = new Set([
-    'node_modules', '.git', 'dist', 'out', 'build', 'coverage', '.next', '.cache',
+    'node_modules', '.git', 'dist', 'out', 'build', 'target', 'coverage', '.next', '.cache', '__pycache__', '.venv', 'venv',
+    '$recycle.bin', 'system volume information', 'appdata', 'windows', 'program files', 'program files (x86)', 'programdata',
 ]);
+const SEARCH_MAX_RESULTS = 60;
+const SEARCH_MAX_FILE = 1024 * 1024;
+const SEARCH_TIMEOUT_MS = 20000;
 
-// Varre o diretorio lendo arquivos-fonte e casando a query por substring.
-// Puro Node — nao depende de shell. Teto de 60 resultados como o rg/grep.
-function searchInWorkspaceJs(query: string, dirPath: string): string {
-    const root = path.resolve(dirPath || process.cwd());
+const fold = (s: string): string => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+
+// Busca por conteudo e por nome de arquivo, sem depender de rg/grep/sh (que nao
+// existem no Windows). Ignora maiusculas e acentos. Vai em largura, para o que
+// esta perto da raiz aparecer antes do limite de tempo.
+export async function searchInWorkspace(query: string, dirPath: string | string[], workspaceRoot?: string): Promise<string> {
+    const needle = fold(query.trim());
+    if (!needle) { return '[ERROR] query nao informada.'; }
+    let regex: RegExp | null = null;
+    if (/[|*+?\\[\](){}^$]/.test(query)) { try { regex = new RegExp(query, 'i'); } catch { /* texto literal */ } }
+    const matches = (s: string): boolean => fold(s).includes(needle) || !!regex?.test(s);
+
+    const roots = (Array.isArray(dirPath) ? dirPath : [dirPath]).map(d => path.resolve(d || process.cwd()));
+    const names: string[] = [];
     const results: string[] = [];
-    const visit = (currentPath: string): void => {
-        if (results.length >= 60) { return; }
-        let entries: fs.Dirent[];
-        try { entries = fs.readdirSync(currentPath, { withFileTypes: true }); } catch { return; }
-        for (const entry of entries) {
-            if (results.length >= 60) { return; }
-            if (SEARCH_IGNORED_DIRS.has(entry.name)) { continue; }
-            const fullPath = path.join(currentPath, entry.name);
-            if (entry.isDirectory()) { visit(fullPath); continue; }
-            if (!entry.isFile() || !SEARCH_EXTS.has(path.extname(entry.name).toLowerCase())) { continue; }
-            let content: string;
-            try { content = fs.readFileSync(fullPath, 'utf8'); } catch { continue; }
+    const deadline = Date.now() + SEARCH_TIMEOUT_MS;
+    const stop = (): boolean => results.length >= SEARCH_MAX_RESULTS || Date.now() > deadline;
+
+    const scanFile = async (file: string): Promise<void> => {
+        if (stop()) { return; }
+        try {
+            if ((await fs.promises.stat(file)).size > SEARCH_MAX_FILE) { return; }
+            const content = await fs.promises.readFile(file, 'utf8');
+            if (!regex && !fold(content).includes(needle)) { return; }
+            let hits = 0;
             const lines = content.split(/\r?\n/);
-            for (let i = 0; i < lines.length && results.length < 60; i++) {
-                if (lines[i].includes(query)) { results.push(`${fullPath}:${i + 1}:${lines[i].trim()}`); }
+            for (let i = 0; i < lines.length && hits < 3 && results.length < SEARCH_MAX_RESULTS; i++) {
+                if (matches(lines[i])) { results.push(`${file}:${i + 1}:${lines[i].trim().slice(0, 200)}`); hits++; }
             }
-        }
+        } catch { /* sem permissao ou removido */ }
     };
-    visit(root);
-    return results.length > 0 ? results.join('\n') : `Nenhum resultado para "${query}" em ${root}`;
+
+    let level = [...new Set(roots)];
+    const ignoreRoot = workspaceRoot ?? roots[0];
+    const hasIgnore = getIgnorePatterns(ignoreRoot).length > 0;
+    while (level.length > 0 && !stop()) {
+        const next: string[] = [];
+        const files: string[] = [];
+        for (let i = 0; i < level.length && !stop(); i += 32) {
+            await Promise.all(level.slice(i, i + 32).map(async dir => {
+                let entries: fs.Dirent[];
+                try { entries = await fs.promises.readdir(dir, { withFileTypes: true }); } catch { return; }
+                for (const e of entries) {
+                    const full = path.join(dir, e.name);
+                    if (isSensitivePath(full) || (hasIgnore && isIgnored(e.name, path.relative(ignoreRoot, full).replace(/\\/g, '/'), ignoreRoot))) { continue; }
+                    if (e.isDirectory()) {
+                        if (SEARCH_IGNORED_DIRS.has(e.name.toLowerCase())) { continue; }
+                        if (names.length < 20 && matches(e.name)) { names.push(`${full}${path.sep}`); }
+                        next.push(full);
+                    } else if (e.isFile()) {
+                        if (names.length < 20 && matches(e.name)) { names.push(full); }
+                        if (SEARCH_EXTS.has(path.extname(e.name).toLowerCase())) { files.push(full); }
+                    }
+                }
+            }));
+        }
+        for (let i = 0; i < files.length && !stop(); i += 32) { await Promise.all(files.slice(i, i + 32).map(scanFile)); }
+        level = next;
+    }
+
+    const partial = Date.now() > deadline ? `\n[Busca parcial: passou de ${SEARCH_TIMEOUT_MS / 1000}s. Use dirPath com uma pasta mais especifica.]` : '';
+    if (names.length + results.length === 0) { return `Nenhum resultado para "${query}" em ${roots.join(', ')}${partial}`; }
+    return [
+        names.length > 0 ? `Arquivos e pastas com esse nome:\n${names.join('\n')}` : '',
+        results.length > 0 ? `${names.length > 0 ? 'No conteudo:\n' : ''}${results.join('\n')}` : '',
+    ].filter(Boolean).join('\n') + partial;
 }
 
 // Blocklist de comandos destrutivos. IMPORTANTE: isto é defesa em
@@ -139,10 +187,14 @@ export async function buildCommandEnv(): Promise<NodeJS.ProcessEnv> {
     return { ...process.env, PATH: dirs.join(path.delimiter) };
 }
 
-function runAsync(command: string, cwd: string, timeoutMs: number): Promise<string> {
+function runAsync(command: string | string[], cwd: string, timeoutMs: number): Promise<string> {
     return new Promise(async resolve => {
         const env = await buildCommandEnv();
-        const child = spawn('sh', ['-c', command], { cwd, timeout: timeoutMs, env });
+        // Lista = programa e argumentos, sem shell. Texto = shell do sistema (o
+        // Windows nao tem `sh`).
+        const child = Array.isArray(command)
+            ? spawn(command[0], command.slice(1), { cwd, timeout: timeoutMs, env, windowsHide: true })
+            : spawn(command, [], { cwd, timeout: timeoutMs, env, shell: true, windowsHide: true });
         const stdout: string[] = [];
         const stderr: string[] = [];
         child.stdout.on('data', (d: Buffer) => stdout.push(d.toString()));
@@ -156,49 +208,6 @@ function runAsync(command: string, cwd: string, timeoutMs: number): Promise<stri
         });
         child.on('error', (e) => resolve(`[ERRO] ${e.message}`));
     });
-}
-
-async function isRgAvailable(): Promise<boolean> {
-    const env = await buildCommandEnv();
-    return new Promise(resolve => {
-        const child = spawn('rg', ['--version'], { env });
-        child.on('error', () => resolve(false));
-        child.on('close', (code) => resolve(code === 0));
-    });
-}
-
-export async function searchInWorkspace(query: string, dirPath: string, workspaceRoot?: string): Promise<string> {
-    const escaped = query.replace(/'/g, "'\\''");
-    const rgAvailable = await isRgAvailable();
-
-    // Build ignore flags from .eucodeIgnore
-    let ignoreFlags = '';
-    if (workspaceRoot) {
-        const { getIgnorePatterns } = await import('../utils/ignore');
-        const patterns = getIgnorePatterns(workspaceRoot);
-        ignoreFlags = patterns.map(p => `--glob '!${p}'`).join(' ');
-    }
-
-    if (rgAvailable) {
-        const cmd = `rg -n --max-count=3 -e '${escaped}' --type-add 'src:*.{ts,tsx,js,jsx,py,go,rs,java,dart,c,cpp,cs,rb,php,swift,kt}' -t src ${ignoreFlags} ${JSON.stringify(dirPath)} 2>/dev/null | head -60`;
-        const result = await runAsync(cmd, '/', 10000);
-        if (!result.startsWith('[ERRO]') && result !== '[OK] Command executed without output.') {
-            return result;
-        }
-    }
-
-    // fallback 1: grep (Unix shell)
-    const cmd = `grep -rn --include="*.ts" --include="*.tsx" --include="*.js" --include="*.jsx" --include="*.py" --include="*.go" --include="*.rs" --include="*.java" --include="*.dart" -e '${escaped}' ${JSON.stringify(dirPath)} 2>/dev/null | head -60`;
-    const result = await runAsync(cmd, '/', 10000);
-    if (!result.startsWith('[ERRO]')
-        && result !== '[OK] Command executed without output.'
-        && result !== '[OK] Comando executado sem saida.') {
-        return result;
-    }
-
-    // fallback 2: JS puro (sem shell). Garante busca portavel quando nem rg nem
-    // grep respondem — ex: Windows, ou ambiente sem essas ferramentas.
-    return searchInWorkspaceJs(query, dirPath);
 }
 
 export function isCommandBlocked(command: string): boolean {
@@ -229,5 +238,8 @@ export async function runGit(subcommand: string, cwd: string): Promise<string> {
         return `[BLOCKED] Destructive git operation not allowed: "git ${trimmed}". If necessary, instruct the user to run it manually.`;
     }
 
-    return runAsync(`git ${trimmed}`, cwd, 30000);
+    // Sem shell: `status; outra-coisa` nao vira um segundo comando.
+    let args: string[];
+    try { args = splitCommandLine(trimmed); } catch (e) { return `[ERRO] ${e instanceof Error ? e.message : String(e)}`; }
+    return runAsync(['git', ...args], cwd, 30000);
 }

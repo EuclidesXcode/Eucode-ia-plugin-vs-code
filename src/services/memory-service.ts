@@ -24,6 +24,7 @@ export interface SessionMemory {
     approvedCommands: string[];    // commands the user marked "permitir na sessao"
     approvedFiles: string[];       // absolute paths already approved for write/edit this session
     decisions: MemoryDecision[];   // free-form contextual notes
+    lastTask?: string;             // o que a ultima tarefa descobriu e fez, para a proxima mensagem
 }
 
 // Configurable cap to avoid bloating the system prompt with long memory.
@@ -62,6 +63,7 @@ export function loadSessionMemory(sessionId: string): SessionMemory {
             approvedCommands: Array.isArray(parsed.approvedCommands) ? parsed.approvedCommands : [],
             approvedFiles: Array.isArray(parsed.approvedFiles) ? parsed.approvedFiles : [],
             decisions: Array.isArray(parsed.decisions) ? parsed.decisions : [],
+            lastTask: typeof parsed.lastTask === 'string' ? parsed.lastTask : undefined,
         };
     } catch {
         return emptyMemory(sessionId);
@@ -216,6 +218,13 @@ export function detectAndRememberStack(sessionId: string): void {
     writeMemory(mem);
 }
 
+export function rememberLastTask(sessionId: string, text: string): void {
+    const mem = loadSessionMemory(sessionId);
+    if (mem.lastTask === text) { return; }
+    mem.lastTask = text;
+    writeMemory(mem);
+}
+
 // Returns a compact text summary suitable for injection into the system prompt.
 // Caps the size to keep token cost predictable.
 export function buildMemorySummary(sessionId: string): string {
@@ -238,9 +247,14 @@ export function buildMemorySummary(sessionId: string): string {
     }
 
     if (mem.approvedCommands.length > 0) {
-        const recent = mem.approvedCommands.slice(-MAX_APPROVED_IN_SUMMARY);
-        lines.push(`Commands the user already approved for this session: ${recent.join(', ')}`);
+        const isPath = (c: string) => c.startsWith('path:');
+        const recent = mem.approvedCommands.filter(c => !isPath(c)).slice(-MAX_APPROVED_IN_SUMMARY);
+        if (recent.length > 0) { lines.push(`Commands the user already approved for this session: ${recent.join(', ')}`); }
+        const folders = mem.approvedCommands.filter(isPath).slice(-MAX_APPROVED_IN_SUMMARY).map(c => c === 'path:*' ? 'todo o computador' : c.slice(5));
+        if (folders.length > 0) { lines.push(`Pastas fora do projeto ja liberadas: ${folders.join(', ')}`); }
     }
+
+    if (mem.lastTask) { lines.push(`Ultima tarefa desta sessao (use se o pedido atual continuar dela):\n${mem.lastTask}`); }
 
     if (lines.length === 0) { return ''; }
     return `# SESSION MEMORY\n${lines.join('\n')}`;

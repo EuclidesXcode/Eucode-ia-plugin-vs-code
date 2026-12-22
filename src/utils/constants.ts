@@ -1,6 +1,6 @@
 export const API_ENDPOINT = 'http://localhost:1234/v1/chat/completions';
 export const DEFAULT_MODEL = 'google/gemma-4-e4b';
-export const MAX_AGENT_STEPS = 20;
+export const MAX_AGENT_STEPS = 50;
 export const MAX_HISTORY_ENTRIES = 60;
 export const MAX_HISTORY_PAIRS = 1;
 
@@ -11,7 +11,7 @@ export const MAX_HISTORY_PAIRS = 1;
 // modernos abrem janelas muito maiores (Qwen2.5 suporta 32k nativo); em Apple
 // Silicon o limite real e a RAM para o KV cache, nao o modelo. Elevamos o
 // default para 8192 — seguro para a maioria dos setups — e derivamos os limites
-// de forma proporcional (ver contextPruneTokenThreshold / TOOL_CHAR_LIMITS).
+// de forma proporcional (ver TaskContext / TOOL_CHAR_LIMITS).
 // Quem roda em maquina muito apertada ainda funciona; quem tem janela grande
 // para de desperdiça-la.
 // Fallback global quando nenhum budget especifico e informado (defensivo).
@@ -47,12 +47,6 @@ export function clampContextBudget(value: number): number {
 
 // Aprox. de chars por token (heuristica padrao p/ texto latino/codigo).
 export const CHARS_PER_TOKEN = 4;
-
-// Limite (em tokens estimados da rodada) acima do qual a poda preventiva
-// dispara. Mantemos folga proporcional ao orcamento: podamos quando passamos de
-// ~60% da janela, deixando espaco para a proxima geracao + KV cache.
-export const contextPruneTokenThreshold = (tokenBudget: number = CONTEXT_TOKEN_BUDGET): number =>
-    Math.floor(tokenBudget * 0.6);
 
 // JARVIS (voz) pausado: hoje exige que o usuário instale ffmpeg e suba um
 // servidor Whisper — fricção de setup que contradiz a proposta "zero install".

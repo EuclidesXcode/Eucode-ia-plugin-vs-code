@@ -74,7 +74,7 @@ export function classifyApiError(rawMessage: string): { reason: AIResponse['erro
     if (/\b429\b|rate.?limit|too many requests/.test(m)) {
         return { reason: 'rate_limit', userMessage: 'Limite de chamadas atingido no provedor (rate limit). Aguarde alguns segundos e tente novamente, ou troque para outro provedor.' };
     }
-    if (/context.{0,20}(length|window|too large)|exceeds? .{0,20}(max|maximum) (tokens|context)|prompt is too long|token limit/.test(m)) {
+    if (/context.{0,20}(length|window|too large|size|overflow)|overflows|n_ctx|exceeds? .{0,20}(max|maximum) (tokens|context)|prompt is too long|token limit/.test(m)) {
         return { reason: 'context_too_large', userMessage: 'A conversa excedeu o limite de tokens do modelo. Inicie uma nova sessao ou reduza arquivos abertos no editor.' };
     }
     if (/\b401\b|\b403\b|unauthorized|forbidden|invalid api key|authentication/.test(m)) {
@@ -310,10 +310,8 @@ export async function checkConnection(endpoint: string, authHeaders: Record<stri
     }
 }
 
-async function fetchModelIds(endpoint: string, authHeaders: Record<string, string>): Promise<string[]> {
-    const base = endpoint.replace('/v1/chat/completions', '');
-    try {
-        const parsed = new URL(`${base}/v1/models`);
+async function getJson(url: string, authHeaders: Record<string, string>, timeoutMs: number): Promise<any> {
+        const parsed = new URL(url);
         const transport = parsed.protocol === 'https:' ? https : http;
         const raw = await new Promise<string>((resolve, reject) => {
             const req = transport.request({
@@ -322,7 +320,7 @@ async function fetchModelIds(endpoint: string, authHeaders: Record<string, strin
                 path: parsed.pathname + parsed.search,
                 method: 'GET',
                 headers: { 'Content-Type': 'application/json', ...authHeaders },
-                timeout: 4000,
+                timeout: timeoutMs,
             }, (res) => {
                 const chunks: Buffer[] = [];
                 res.on('data', (c: Buffer) => chunks.push(c));
@@ -332,7 +330,36 @@ async function fetchModelIds(endpoint: string, authHeaders: Record<string, strin
             req.on('error', reject);
             req.end();
         });
-        const json = JSON.parse(raw);
+        return JSON.parse(raw);
+}
+
+// Janela com que o servidor local carregou o modelo, em tokens. null quando ele
+// nao informa (MLX, servidores genericos) ou o modelo nao esta carregado.
+export async function detectContextWindow(provider: string, endpoint: string, authHeaders: Record<string, string>, model: string): Promise<number | null> {
+    const base = endpoint.replace('/v1/chat/completions', '');
+    const same = (id: unknown) => typeof id === 'string' && (id === model || id.endsWith(`/${model}`) || id === `${model}:latest`);
+    const pick = (list: { id: unknown; size: unknown }[]): number | null => {
+        const found = list.find(m => same(m.id)) ?? (list.length === 1 ? list[0] : undefined);
+        return typeof found?.size === 'number' && found.size > 0 ? found.size : null;
+    };
+    try {
+        if (provider === 'lmstudio') {
+            const json = await getJson(`${base}/api/v0/models`, authHeaders, 2000);
+            return pick((json?.data ?? []).filter((m: any) => m?.state === 'loaded' && m?.type !== 'embeddings')
+                .map((m: any) => ({ id: m.id, size: m.loaded_context_length })));
+        }
+        if (provider === 'ollama') {
+            const json = await getJson(`${base}/api/ps`, authHeaders, 2000);
+            return pick((json?.models ?? []).map((m: any) => ({ id: m.model ?? m.name, size: m.context_length })));
+        }
+    } catch { /* usa o padrao do provedor */ }
+    return null;
+}
+
+async function fetchModelIds(endpoint: string, authHeaders: Record<string, string>): Promise<string[]> {
+    const base = endpoint.replace('/v1/chat/completions', '');
+    try {
+        const json = await getJson(`${base}/v1/models`, authHeaders, 4000);
         const list = Array.isArray(json?.data) ? json.data : [];
         return list.map((m: any) => m?.id).filter((id: unknown): id is string => typeof id === 'string' && id.length > 0);
     } catch {
@@ -388,6 +415,9 @@ export async function callAI(
         function: { name: t.name, description: t.description, parameters: t.parameters },
     }));
 
+    // Lista vazia com tool_choice e recusada por alguns servidores.
+    const toolFields = formattedTools.length > 0 ? { tools: formattedTools, tool_choice: 'auto' } : {};
+
     // Streaming state lifted to outer scope so the catch block can recover
     // any partial text that was already produced before the stream broke.
     let textAcc = '';
@@ -409,7 +439,7 @@ export async function callAI(
             let streamError: Error | null = null;
 
             await requestStream(endpoint, {
-                model, messages, tools: formattedTools, tool_choice: 'auto', stream: true,
+                model, messages, ...toolFields, stream: true, stream_options: { include_usage: true },
             }, authHeaders, signal, (line) => {
                 if (!line.startsWith('data: ')) { return; }
                 const data = line.slice(6).trim();
@@ -481,7 +511,7 @@ export async function callAI(
         } else {
             // ── Non-streaming path (fallback) ──
             const data = await request(endpoint, 'POST', {
-                model, messages, tools: formattedTools, tool_choice: 'auto',
+                model, messages, ...toolFields,
             }, authHeaders, 600000, signal) as any;
 
             const message = data?.choices?.[0]?.message;
@@ -561,8 +591,7 @@ export async function callAnthropicAI(
         model,
         max_tokens: 8192,
         messages: chatMessages,
-        tools: anthropicTools,
-        tool_choice: { type: 'auto' },
+        ...(anthropicTools.length > 0 ? { tools: anthropicTools, tool_choice: { type: 'auto' } } : {}),
         stream: true,
     };
     if (systemContent) { body.system = systemContent; }

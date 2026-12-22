@@ -6,17 +6,19 @@ Agente de inteligencia artificial para engenharia de software, integrado diretam
 
 ## O que faz
 
-O Eucode IA e um agente autonomo com acesso completo ao seu workspace. Ele nao apenas responde perguntas — ele age: le arquivos, edita trechos cirurgicamente, busca simbolos, executa comandos, consulta erros do editor, faz operacoes git e pesquisa na web.
+O Eucode IA e um agente autonomo com acesso ao seu workspace e, com a sua permissao, ao resto do computador. Ele nao apenas responde perguntas — ele age: le arquivos, edita trechos cirurgicamente, busca simbolos, executa comandos, consulta erros do editor, faz operacoes git e pesquisa na web.
 
 - **Streaming em tempo real** — respostas aparecem no chat conforme sao geradas, token a token
 - **Edicao cirurgica** — substitui apenas o trecho exato do arquivo, sem risco de perder o restante
 - **Integracao git** — status, log, diff, commit, push, branch — com controle de seguranca por tipo de operacao
 - **Diagnosticos do editor** — le erros e warnings do VS Code diretamente, sem voce precisar copiar nada
-- **Busca avancada** — usa ripgrep quando disponivel, com fallback para grep
+- **Busca** — por conteudo e por nome de arquivo, sem depender de programas externos
 - **Web search** — pesquisa documentacao e erros desconhecidos sem sair do chat
 - **Executa comandos** — build, testes, instalacao de dependencias, servidores
 - **Analisa imagens** — screenshots, diagramas, wireframes
-- **Checklist de tarefas ao vivo** — exibe progresso passo a passo durante tarefas longas
+- **Checklist de tarefas ao vivo** — mostra a lista e, embaixo, o que esta sendo feito agora; um clique abre todas as etapas
+- **Mensagens no meio da tarefa** — escreva a qualquer momento: o agente considera na etapa seguinte
+- **Tarefas grandes em modelos pequenos** — etapas antigas sao resumidas quando a janela enche
 - **Permissoes dinamicas** — voce aprova cada comando individualmente ou para a sessao toda
 - **Controle de ferramentas** — habilite ou desabilite cada ferramenta individualmente nas configuracoes
 - **Autocomplete inline** — sugestoes de codigo enquanto voce digita, no padrao Copilot (texto fantasma cinza, aceita com Tab)
@@ -239,7 +241,7 @@ O app mobile (a desenvolver) consome esses dois endpoints. Mais detalhes do prot
 
 ## Modo CHAT (conversa livre, sem tools de codigo)
 
-No header tem um botao **Modos** que abre um dropdown com um segmented control **DEV | CHAT** + toggles de Auto e Hybrid. Em CHAT, o agente vira um assistente conversacional puro — sem acessar arquivos do projeto, sem executar comandos, sem RAG nem memoria de sessao.
+Na caixa de mensagem, o botao de modo (**Dev**) abre um dropdown com um segmented control **DEV | CHAT** + toggles de Auto e Hybrid. Em CHAT, o agente vira um assistente conversacional puro — sem acessar arquivos do projeto, sem executar comandos, sem RAG nem memoria de sessao.
 
 ### Quando usar
 
@@ -258,9 +260,9 @@ No header tem um botao **Modos** que abre um dropdown com um segmented control *
 
 ### Como ativar
 
-1. Clique no botao **Modos** no header
+1. Clique no botao **Dev** na caixa de mensagem
 2. Selecione **CHAT** no segmented control
-3. Os toggles Auto e Hybrid ficam acinzentados — o indicador compacto ao lado do botao mostra `Modos · CHAT`
+3. Os toggles Auto e Hybrid ficam acinzentados — o botao passa a mostrar `Chat`
 4. Mande uma mensagem normalmente
 
 Para voltar a programar, clique em **DEV** no mesmo dropdown.
@@ -510,6 +512,23 @@ Para comandos de terminal, aparece um dialog com tres opcoes:
 - **Permitir na sessao** — aprova esse comando para o resto da conversa
 - **Bloquear** — cancela a execucao
 
+### Arquivos fora do projeto
+
+O agente pode ler, pesquisar e alterar arquivos em qualquer pasta do computador. Ao sair do projeto, ele pergunta:
+
+- **Permitir uma vez** — so este acesso
+- **Permitir esta pasta** — a pasta e o que ha dentro dela, nesta conversa
+- **Todo o computador** — qualquer pasta, nesta conversa
+- **Bloquear** — o agente segue sem esse arquivo
+
+Alteracoes fora do projeto sempre mostram o diff para aprovar, mesmo em AUTO. Arquivos que costumam ter senhas ou chaves pedem permissao um a um.
+
+### Tarefas grandes e janela de contexto
+
+Quando a conversa se aproxima do limite do modelo, as etapas antigas viram um resumo e o agente continua. Os seus pedidos e a lista de tarefas ficam sempre no contexto, e a saida completa das ferramentas pode ser consultada de novo durante a tarefa.
+
+Deixe o campo **Janela de contexto** vazio para o Eucode detectar o tamanho carregado no LM Studio ou no Ollama. Nos demais provedores, informe o valor real.
+
 ### Modo Automatico (Beta)
 
 Ative o botao **Auto (Beta)** no header para que o agente escreva arquivos diretamente, rode os testes apos cada edicao e corrija falhas sem interromper. Ideal para refatoracoes longas ou criacao de testes.
@@ -523,15 +542,90 @@ Cada ferramenta pode ser habilitada ou desabilitada individualmente nas configur
 | Ferramenta | O que faz |
 |---|---|
 | `list_directory` | Lista arquivos e pastas, ignorando node_modules, dist e similares |
-| `read_local_file` | Le o conteudo completo de qualquer arquivo do workspace |
+| `read_local_file` | Le um arquivo do projeto ou, com permissao, de qualquer pasta |
 | `edit_file` | Substitui um trecho exato do arquivo sem tocar no restante (preferencial para edicoes) |
 | `write_local_file` | Cria arquivos novos ou reescreve o arquivo inteiro |
-| `search_in_workspace` | Busca com ripgrep (ou grep) em todos os arquivos de codigo |
+| `search_in_workspace` | Busca por conteudo e nome nas pastas abertas ou em outra pasta |
 | `get_diagnostics` | Consulta erros e warnings atuais do editor VS Code |
 | `run_command` | Executa comandos no terminal com aprovacao dinamica |
 | `run_git` | Operacoes git com controle de seguranca por categoria |
 | `web_search` | Pesquisa na web via DuckDuckGo sem chave de API |
 | `todo_update` | Atualiza o checklist de progresso visivel no chat |
+| `recall` | Consulta de novo a saida completa de uma etapa anterior da tarefa |
+| `use_skill` | Carrega as instrucoes de uma skill e le os arquivos de apoio dela |
+| `create_skill` | Cria ou atualiza uma skill do Eucode, com a sua aprovacao |
+| `mcp__servidor__ferramenta` | Ferramentas dos servidores MCP que voce configurar (veja abaixo) |
+
+### Skills
+
+Skills sao instrucoes prontas em um arquivo `SKILL.md`, no [formato aberto](https://agentskills.io) que Claude Code, Codex e Gemini CLI usam. O Eucode IA le as que ja existem no seu computador e tambem cria as proprias.
+
+| Origem | Global | Projeto |
+|---|---|---|
+| Eucode | `~/.eucode/skills` | `.eucode/skills` |
+| Claude | `~/.claude/skills` e plugins instalados | `.claude/skills` |
+| GPT (Codex) e Gemini | `~/.agents/skills` | `.agents/skills` |
+| Gemini | `~/.gemini/skills` e extensoes | `.gemini/skills` |
+| Codex (pasta antiga) | `~/.codex/skills` | `.codex/skills` |
+
+- **Usar**: o agente ve o catalogo no modo DEV e carrega a skill que combina com o pedido. Para escolher voce mesmo, digite `/nome-da-skill` seguido do pedido (vale tambem no CHAT).
+- **Criar**: no icone de livro do chat, aba **Criar**, ou pedindo "crie uma skill para...". O agente mostra o arquivo e so salva se voce aprovar.
+- **Nomes repetidos**: a do projeto vence a global, e a do Eucode vence a dos outros agentes. Um comando do `eucode.json` com o mesmo nome vence a skill.
+- As pastas do projeto sao lidas da pasta aberta ate a raiz do repositorio git.
+- `disable-model-invocation`, `user-invocable` e `allow_implicit_invocation` (Codex) sao respeitados. `allowed-tools` e ignorado: uma skill nunca dispensa aprovacao.
+- Skills feitas para outro agente podem citar ferramentas que o Eucode nao tem.
+
+### Servidores MCP
+
+O Eucode IA e cliente [MCP](https://modelcontextprotocol.io): conecte servidores externos e o agente passa a usar as ferramentas deles no modo DEV.
+
+Abra o icone de tomada no topo do chat (ou **Eucode IA: Servidores MCP** na Command Palette):
+
+- **Instalados**: status, numero de ferramentas e erros de cada servidor, com botoes para ligar, desligar e remover.
+- **Adicionar**: cadastro manual de servidor **Local** (comando), **HTTP** (URL) ou colando o **JSON** do README do servidor.
+- **Loja**: servidores conhecidos (Filesystem, Playwright, Context7, GitHub, Notion, MongoDB...) prontos para adicionar. Ao apertar Enter, a busca consulta tambem o [registro oficial do MCP](https://registry.modelcontextprotocol.io) pela internet; os resultados sao de terceiros e nao passam por revisao do Eucode. Alguns servidores precisam de Node.js, uv ou Docker, como indicado no cartao.
+
+Chaves e tokens digitados na tela ficam no cofre do VS Code (`SecretStorage`); o arquivo guarda so a referencia `${secret:servidor/CHAVE}`. Em outra maquina, adicione o servidor de novo para informar a chave.
+
+#### Editar o arquivo direto
+
+O comando **Eucode IA: Abrir mcp.json** abre o arquivo **Global** (`~/.eucode/mcp.json`) ou o do **Workspace** (`.eucode/mcp.json`). Com o mesmo nome nos dois, vale o do workspace. Salve e mande uma mensagem para aplicar.
+
+```json
+{
+  "mcpServers": {
+    "memoria": {
+      "type": "http",
+      "url": "http://127.0.0.1:8765/mcp",
+      "tools": ["search_memory", "list_tickets"],
+      "autoApprove": ["search_memory"]
+    },
+    "remoto": {
+      "type": "http",
+      "url": "https://exemplo.com/mcp",
+      "headers": { "Authorization": "Bearer ${env:MEU_TOKEN}" }
+    },
+    "local": {
+      "command": "npx",
+      "args": ["-y", "nome-do-pacote-mcp"],
+      "env": { "CHAVE": "${env:MINHA_CHAVE}" }
+    }
+  }
+}
+```
+
+| Campo | Para que serve |
+|---|---|
+| `command`, `args`, `env`, `cwd` | Servidor local, iniciado pelo plugin (stdio) |
+| `url`, `headers` | Servidor remoto ou ja em execucao (Streamable HTTP) |
+| `tools` | Expoe so estas ferramentas. Recomendado com modelos locais: menos opcoes, menos contexto |
+| `autoApprove` | Ferramentas que rodam sem perguntar. `["*"]` libera o servidor inteiro |
+| `timeoutMs` | Limite por chamada (padrao: 120000) |
+| `disabled` | Desliga sem apagar a configuracao |
+
+Ao editar na mao, use `${env:NOME}` para segredos: o `.eucode/mcp.json` pode ir para o git junto com o projeto. As definicoes das ferramentas ocupam ate ~25% da janela de contexto configurada; acima disso, so as mais parecidas com o pedido sao enviadas ao modelo.
+
+Ainda nao ha suporte a login OAuth, ao transporte SSE antigo nem a resources/prompts.
 
 ---
 
@@ -542,6 +636,12 @@ Cada ferramenta pode ser habilitada ou desabilitada individualmente nas configur
 **Modo Anthropic:** as mensagens sao enviadas diretamente para `api.anthropic.com` — sem passar por nenhum servidor intermediario.
 
 **Comandos de terminal:** sem whitelist fixa. Voce aprova cada comando individualmente ou para a sessao. Comandos destrutivos (`rm -rf`, `sudo`, pipes remotos, formatacao de disco) sao bloqueados permanentemente.
+
+**Fora do projeto:** acessos pedem permissao por pasta e alteracoes mostram o diff. Nos comandos de terminal, o Eucode identifica os caminhos escritos no texto; um programa ou script executado por eles pode acessar outros arquivos, entao confira o comando antes de permitir.
+
+**Skills:** sao texto que o agente segue como instrucao. As do projeto so sao lidas em pastas confiaveis do VS Code; confira as que vierem de um repositorio clonado.
+
+**Servidores MCP:** cada ferramenta pede confirmacao antes de rodar, inclusive em modo AUTO, a menos que voce use `autoApprove`. Servidores definidos no projeto so iniciam depois que voce ve a definicao e permite. O que o agente envia a um servidor remoto sai da sua maquina.
 
 **Operacoes git:** read-only (status, log, diff) executam direto. Operacoes que modificam estado (commit, push, checkout) exigem confirmacao. Destrutivas (reset --hard, push --force) sao bloqueadas.
 
@@ -575,6 +675,8 @@ seu-projeto/
     ├── .gitignore         # mantem memory/ fora do versionamento
     ├── eucodeIgnore       # padroes que o agente deve ignorar
     ├── eucode.json        # seus comandos /personalizaveis
+    ├── mcp.json           # servidores MCP do projeto (opcional)
+    ├── skills/            # skills do projeto (opcional)
     └── memory/
         └── session_*.json # memoria persistente por sessao
 ```
@@ -624,7 +726,7 @@ As configuracoes abaixo foram validadas com o **Gemma 4 E4B** rodando em um **Ma
 
 > Estas configuracoes sao feitas no LM Studio, aba **Inference** do modelo carregado. Nao ha como defini-las pelo plugin — elas ficam salvas como preset no LM Studio.
 >
-> **Nota sobre Context Length:** o Eucode IA esta calibrado para janelas de 2048 tokens com o Gemma 4 E4B. Se usar um modelo com contexto maior (ex: 8192), os limites internos de poda do plugin sao conservadores mas funcionam — nao e necessario ajustar nada no plugin.
+> **Nota sobre Context Length:** o Eucode IA detecta a janela com que o modelo foi carregado e ajusta os limites a ela. Para tarefas grandes, carregue o modelo com 8192 tokens ou mais, se a memoria permitir.
 
 ### Escolha de modelo por tipo de tarefa
 

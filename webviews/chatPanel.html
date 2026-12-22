@@ -3,1699 +3,414 @@
 <head>
     <meta charset="UTF-8">
     <title>Eucode AI</title>
-    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/github-dark.min.css">
+    <link id="hljs-dark" rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/github-dark.min.css">
+    <link id="hljs-light" rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/github.min.css" disabled>
     <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Material+Symbols+Rounded:opsz,wght,FILL,GRAD@20,400,1,0">
     <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/marked/12.0.0/marked.min.js"></script>
     <style>
-        * { box-sizing: border-box; margin: 0; padding: 0; }
+        /* Todas as cores saem do tema ativo do VS Code. Os cinzas translucidos
+           funcionam sobre fundo claro ou escuro quando o tema nao define a cor. */
+        :root {
+            --bg: var(--vscode-sideBar-background, var(--vscode-editor-background));
+            --fg: var(--vscode-foreground);
+            --muted: var(--vscode-descriptionForeground, rgba(128, 128, 128, 0.9));
+            --border: var(--vscode-widget-border, rgba(128, 128, 128, 0.28));
+            --soft: rgba(128, 128, 128, 0.1);
+            --hover: var(--vscode-toolbar-hoverBackground, rgba(128, 128, 128, 0.18));
+            --popup: var(--vscode-editorWidget-background, var(--vscode-editor-background));
+            --input: var(--vscode-input-background, transparent);
+            --input-border: var(--vscode-input-border, var(--border));
+            --code: var(--vscode-textCodeBlock-background, var(--soft));
+            --link: var(--vscode-textLink-foreground);
+            --focus: var(--vscode-focusBorder);
+            --btn: var(--vscode-button-background);
+            --btn-fg: var(--vscode-button-foreground);
+            --btn2: var(--vscode-button-secondaryBackground, var(--soft));
+            --btn2-fg: var(--vscode-button-secondaryForeground, var(--fg));
+            --ok: var(--vscode-testing-iconPassed, #3fa66a);
+            --err: var(--vscode-errorForeground, #e5534b);
+            --warn: var(--vscode-editorWarning-foreground, #c9922e);
+            --brand: #5b84e0; /* azul do icone do Eucode */
+            --mono: var(--vscode-editor-font-family, Consolas, monospace);
+        }
+        body.vscode-high-contrast, body.vscode-high-contrast-light {
+            --border: var(--vscode-contrastBorder);
+            --input-border: var(--vscode-contrastBorder);
+            --brand: var(--vscode-focusBorder);
+        }
 
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        body {
+            font-family: var(--vscode-font-family, 'Segoe UI', sans-serif);
+            font-size: var(--vscode-font-size, 13px);
+            background: var(--bg);
+            color: var(--fg);
+            height: 100vh;
+            display: flex;
+            flex-direction: column;
+            overflow: hidden;
+        }
+        button, input, select, textarea { font-family: inherit; }
+        button { color: inherit; }
+        :focus-visible { outline: 1px solid var(--focus); outline-offset: 1px; }
+        a { color: var(--link); text-decoration: none; }
+        a:hover { text-decoration: underline; }
+
+        /* Largura fixa: sem internet a fonte nao carrega e o nome do icone vazaria */
         .mi {
             font-family: 'Material Symbols Rounded';
             font-size: 18px;
             line-height: 1;
             font-style: normal;
-            display: inline-flex;
-            align-items: center;
-            justify-content: center;
+            display: inline-block;
+            width: 1em;
+            height: 1em;
+            overflow: hidden;
+            white-space: nowrap;
+            flex-shrink: 0;
             user-select: none;
         }
+        .ico { width: 16px; height: 16px; flex-shrink: 0; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
 
-        body {
-            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-            font-size: 13px;
-            background: #1a1a1a;
-            color: #d8d8d8;
-            height: 100vh;
-            display: flex;
-            flex-direction: column;
+        /* ── Cabecalho ── */
+        #header { display: flex; align-items: center; gap: 2px; padding: 6px 8px 6px 14px; border-bottom: 1px solid var(--border); flex-shrink: 0; position: relative; }
+        #status-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--err); flex-shrink: 0; margin-right: 6px; }
+        #status-dot.online { background: var(--ok); }
+        #header .title { flex: 1; min-width: 0; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .hidden { display: none; }
+        .header-btn, .icon-btn {
+            background: none; border: none; border-radius: 5px; color: var(--vscode-icon-foreground, var(--fg)); cursor: pointer;
+            min-width: 26px; height: 26px; padding: 0 5px; display: inline-flex; align-items: center; justify-content: center; gap: 5px; flex-shrink: 0;
         }
+        .header-btn:hover, .icon-btn:hover { background: var(--hover); }
+        .icon-btn.mic-recording { color: var(--err); animation: tl-pulse 1s ease-in-out infinite; }
+        .icon-btn.mic-transcribing { color: var(--muted); }
 
-        /* ── Header ── */
-        #header {
-            padding: 10px 14px;
-            border-bottom: 1px solid #262626;
-            display: flex;
-            align-items: center;
-            gap: 8px;
-            background: #212121;
-            flex-shrink: 0;
+        /* ── Botoes ── */
+        .config-save-btn, .new-cmd-btn-save, .confirm-accept-btn, .save-cmd-btn-yes,
+        .config-cancel-btn, .new-cmd-btn-cancel, .confirm-reject-btn, .save-cmd-btn-no,
+        .cmd-open-file-btn, .continue-btn, .btn {
+            border: 1px solid var(--vscode-button-border, transparent); border-radius: 5px; padding: 5px 12px; font-size: 12px; line-height: 1.4;
+            cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 5px; background: var(--btn2); color: var(--btn2-fg);
         }
+        .config-cancel-btn:hover, .new-cmd-btn-cancel:hover, .confirm-reject-btn:hover, .save-cmd-btn-no:hover,
+        .cmd-open-file-btn:hover, .continue-btn:hover, .btn:hover { background: var(--vscode-button-secondaryHoverBackground, var(--hover)); }
+        .config-save-btn, .new-cmd-btn-save, .confirm-accept-btn, .save-cmd-btn-yes, .btn.primary { background: var(--btn); color: var(--btn-fg); }
+        .config-save-btn:hover, .new-cmd-btn-save:hover, .confirm-accept-btn:hover, .save-cmd-btn-yes:hover, .btn.primary:hover { background: var(--vscode-button-hoverBackground, var(--btn)); }
+        .confirm-accept-btn.secondary { background: var(--btn2); color: var(--btn2-fg); }
+        button:disabled { opacity: 0.45; cursor: not-allowed; }
+        .cmd-open-file-btn { align-self: flex-start; }
+        .continue-btn { margin-top: 10px; }
 
-        #status-dot {
-            width: 8px;
-            height: 8px;
-            border-radius: 50%;
-            background: #b0605c;
-            flex-shrink: 0;
-            transition: background 0.4s, box-shadow 0.4s;
-        }
-        #status-dot.online {
-            background: #5a9a6a;
-            box-shadow: 0 0 6px #5a9a6a88;
-        }
-
-        #header .title {
-            font-size: 11px;
-            font-weight: 700;
-            letter-spacing: 0.12em;
-            text-transform: uppercase;
-            color: #5b7ca8;
-            flex: 1;
-        }
-
-        #history-btn { display: none; }
-
-        .header-btn {
-            background: none;
-            border: 1px solid #3a3a3a;
-            border-radius: 4px;
-            color: #5b7ca8;
-            cursor: pointer;
-            font-size: 10px;
-            font-weight: 700;
-            letter-spacing: 0.06em;
-            text-transform: uppercase;
-            padding: 4px 10px;
-            display: inline-flex;
-            align-items: center;
-            gap: 5px;
-            transition: border-color 0.15s, background 0.15s;
-        }
-        .header-btn:hover { border-color: #5b7ca8; background: #2a2a2a; }
-        .header-btn.auto-active {
-            border-color: #5a9a6a;
-            color: #5a9a6a;
-            background: #1e2420;
-        }
-        .header-btn.auto-active:hover { background: #0d2212; }
-        .header-btn.hybrid-active {
-            border-color: #8a94b8;
-            color: #8a94b8;
-            background: #202020;
-            box-shadow: 0 0 6px #8a94b844;
-        }
-        .header-btn.hybrid-active:hover { background: #002030; }
-        .header-btn.disabled {
-            opacity: 0.35;
-            cursor: not-allowed;
-        }
-        .header-btn.disabled:hover { border-color: #3a3a3a; background: none; }
-        /* contador de tokens no header (a esquerda do botao Modos) */
-        .header-token {
-            display: inline-flex;
-            align-items: center;
-            gap: 8px;
-            padding: 4px 10px;
-            font-size: 11px;
-            font-weight: 700;
-            color: #d8d8d8;
-            background: #1e1e1e;
-            border: 1px solid #3a3a3a;
-            border-radius: 6px;
-            margin-right: 6px;
-        }
-        .header-token.small { padding: 3px 8px; font-size: 10px; }
-
-        /* ── Modes dropdown ── */
-        .modes-wrapper {
-            position: relative;
-            display: inline-block;
-        }
-        .modes-summary {
-            font-size: 9px;
-            font-weight: 600;
-            letter-spacing: 0.04em;
-            color: #8a8a8a;
-            margin-left: 4px;
-        }
-        .modes-summary.has-active { color: #5a9a6a; }
-        .modes-summary.chat { color: #9a9a9a; }
+        /* ── Modos ── */
         .modes-dropdown {
-            display: none;
-            position: absolute;
-            top: calc(100% + 6px);
-            right: 0;
-            min-width: 280px;
-            background: #1e1e1e;
-            border: 1px solid #3a3a3a;
-            border-radius: 6px;
-            box-shadow: 0 6px 18px rgba(0, 0, 0, 0.6);
-            padding: 10px;
-            z-index: 200;
+            display: none; position: absolute; bottom: calc(100% + 6px); left: 0; width: min(320px, 100%); z-index: 200; padding: 10px;
+            background: var(--popup); border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 4px 16px var(--vscode-widget-shadow, rgba(0, 0, 0, 0.3));
         }
         .modes-dropdown.open { display: block; }
-        .modes-section-label {
-            font-size: 9px;
-            font-weight: 700;
-            letter-spacing: 0.08em;
-            text-transform: uppercase;
-            color: #767676;
-            margin-bottom: 6px;
-            margin-top: 4px;
-        }
-        .modes-segmented {
-            display: flex;
-            border: 1px solid #3a3a3a;
-            border-radius: 5px;
-            overflow: hidden;
-            margin-bottom: 12px;
-        }
-        .modes-seg-btn {
-            flex: 1;
-            background: none;
-            border: none;
-            color: #8a8a8a;
-            cursor: pointer;
-            font-size: 11px;
-            font-weight: 700;
-            letter-spacing: 0.08em;
-            padding: 8px 10px;
-            transition: background 0.12s, color 0.12s;
-        }
-        .modes-seg-btn:hover { background: #2a2a2a; color: #d8d8d8; }
-        .modes-seg-btn.active {
-            background: #2a2a2a;
-            color: #5b7ca8;
-        }
-        .modes-seg-btn[data-mode="chat"].active {
-            color: #9a9a9a;
-            background: #242424;
-        }
-        .modes-toggle-row {
-            display: flex;
-            align-items: center;
-            gap: 10px;
-            padding: 6px 4px;
-            border-radius: 4px;
-        }
-        .modes-toggle-row.disabled {
-            opacity: 0.4;
-            pointer-events: none;
-        }
-        .modes-toggle-info {
-            display: flex;
-            flex-direction: column;
-            gap: 1px;
-            flex: 1;
-        }
-        .modes-toggle-name {
-            font-size: 12px;
-            color: #d8d8d8;
-            display: inline-flex;
-            align-items: center;
-            gap: 6px;
-        }
-        .modes-toggle-desc {
-            font-size: 10px;
-            color: #7a7a7a;
-            line-height: 1.3;
-        }
-        .modes-chat-notice {
-            margin-top: 10px;
-            padding: 8px 10px;
-            background: #242424;
-            border: 1px solid #2a2f4a;
-            border-radius: 4px;
-            font-size: 10px;
-            color: #9a9a9a;
-            line-height: 1.4;
-        }
+        .modes-section-label { font-size: 11px; color: var(--muted); margin: 2px 0 6px; }
+        .modes-segmented, .hybrid-intensity-segmented { display: flex; gap: 2px; padding: 2px; border-radius: 6px; background: var(--soft); margin-bottom: 10px; }
+        .modes-seg-btn, .hybrid-int-btn { flex: 1; background: none; border: none; border-radius: 4px; cursor: pointer; font-size: 12px; padding: 5px 8px; color: var(--muted); }
+        .modes-seg-btn:hover, .hybrid-int-btn:hover { color: var(--fg); }
+        .modes-seg-btn.active, .hybrid-int-btn.active { background: var(--btn); color: var(--btn-fg); }
+        .modes-toggle-row { display: flex; align-items: center; gap: 10px; padding: 6px 2px; }
+        .modes-toggle-row.disabled { opacity: 0.45; pointer-events: none; }
+        .modes-toggle-info, .editor-feature-info, .tool-row-info { display: flex; flex-direction: column; gap: 1px; flex: 1; min-width: 0; }
+        .modes-toggle-name { display: inline-flex; align-items: center; gap: 6px; }
+        .modes-toggle-desc, .editor-feature-desc, .tool-row-desc { font-size: 11px; color: var(--muted); line-height: 1.4; }
+        .modes-chat-notice { margin-top: 8px; padding: 8px 10px; background: var(--soft); border-radius: 5px; font-size: 11px; color: var(--muted); line-height: 1.4; }
 
-        /* ── Sessions panel ── */
+        /* ── Historico de sessoes ── */
         #sessions-panel {
-            display: none;
-            flex-direction: column;
-            background: #212121;
-            border-bottom: 1px solid #262626;
-            max-height: 240px;
-            overflow-y: auto;
+            display: none; flex-direction: column; position: absolute; top: 42px; right: 8px; width: min(340px, calc(100vw - 16px)); max-height: 60vh; overflow-y: auto; z-index: 150;
+            background: var(--popup); border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 4px 16px var(--vscode-widget-shadow, rgba(0, 0, 0, 0.3)); padding: 4px;
         }
         #sessions-panel.open { display: flex; }
-        .sessions-panel-header {
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-            padding: 8px 14px;
-            border-bottom: 1px solid #262626;
-            flex-shrink: 0;
-        }
-        .sessions-panel-title {
-            font-size: 10px;
-            font-weight: 700;
-            letter-spacing: 0.1em;
-            text-transform: uppercase;
-            color: #767676;
-        }
-        .sessions-list { display: flex; flex-direction: column; }
-        .session-item {
-            display: flex;
-            align-items: center;
-            gap: 8px;
-            padding: 8px 14px;
-            cursor: pointer;
-            border-bottom: 1px solid #262626;
-            transition: background 0.12s;
-        }
-        .session-item:hover { background: #202020; }
-        .session-item.active { background: #2a2a2a; border-left: 2px solid #5b7ca8; }
+        .sessions-panel-header { padding: 6px 8px; }
+        .sessions-panel-title { font-size: 11px; color: var(--muted); }
+        .sessions-empty { padding: 10px; font-size: 12px; color: var(--muted); }
+        .session-item { display: flex; align-items: center; gap: 8px; padding: 6px 8px; cursor: pointer; border-radius: 5px; }
+        .session-item:hover { background: var(--vscode-list-hoverBackground, var(--hover)); }
+        .session-item.active { background: var(--vscode-list-inactiveSelectionBackground, var(--soft)); }
         .session-info { flex: 1; min-width: 0; }
-        .session-title {
-            font-size: 11px;
-            color: #d8d8d8;
-            white-space: nowrap;
-            overflow: hidden;
-            text-overflow: ellipsis;
-        }
-        .session-date {
-            font-size: 10px;
-            color: #767676;
-            margin-top: 2px;
-        }
-        .session-delete {
-            background: none;
-            border: none;
-            color: #3a3a3a;
-            cursor: pointer;
-            padding: 2px;
-            border-radius: 3px;
-            display: flex;
-            align-items: center;
-            flex-shrink: 0;
-            transition: color 0.12s;
-        }
-        .session-delete:hover { color: #b0605c; }
+        .session-title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .session-date { font-size: 11px; color: var(--muted); }
+        .session-delete { background: none; border: none; color: var(--muted); cursor: pointer; padding: 3px; border-radius: 4px; display: flex; }
+        .session-delete:hover { color: var(--err); background: var(--hover); }
 
-        /* ── Config panel ── */
-        #config-panel {
-            display: none;
-            flex-direction: column;
-            gap: 14px;
-            padding: 16px;
-            border-bottom: 1px solid #262626;
-            background: #212121;
+        /* ── Telas de configuracao e MCP: ocupam o lugar da conversa ── */
+        #config-panel, #mcp-panel, #skills-panel { display: none; flex-direction: column; flex: 1; min-height: 0; overflow-y: auto; }
+        #config-panel { gap: 14px; padding: 16px 16px 0; }
+        #config-panel.open, #mcp-panel.open, #skills-panel.open { display: flex; }
+        #config-panel > * { flex-shrink: 0; }
+        #config-panel.open ~ #chat-container, #config-panel.open ~ #composer,
+        #mcp-panel.open ~ #chat-container, #mcp-panel.open ~ #composer,
+        #skills-panel.open ~ #chat-container, #skills-panel.open ~ #composer { display: none; }
+        .config-label, .new-cmd-label { display: block; font-size: 12px; font-weight: 600; margin-bottom: 5px; }
+        .config-sublabel { font-size: 12px; margin-bottom: -2px; }
+        .config-hint { font-size: 11px; color: var(--muted); margin-top: 5px; line-height: 1.45; }
+        .config-select, .config-input, .new-cmd-input {
+            width: 100%; background: var(--input); color: var(--vscode-input-foreground, var(--fg)); border: 1px solid var(--input-border); border-radius: 5px; padding: 6px 9px; font-size: 13px; outline: none;
         }
-        #config-panel.open { display: flex; }
-
-        .config-label {
-            font-size: 10px;
-            font-weight: 700;
-            letter-spacing: 0.08em;
-            text-transform: uppercase;
-            color: #767676;
-            margin-bottom: 6px;
-        }
-
-        .config-select,
-        .config-input {
-            width: 100%;
-            background: #1e1e1e;
-            border: 1px solid #242424;
-            border-radius: 6px;
-            padding: 8px 12px;
-            color: #d8d8d8;
-            font-size: 13px;
-            font-family: inherit;
-            outline: none;
-            transition: border-color 0.15s, box-shadow 0.15s;
-        }
-        .config-select:focus,
-        .config-input:focus {
-            border-color: #5b7ca8;
-            box-shadow: 0 0 0 2px #5b7ca820;
-        }
-        .config-select { cursor: pointer; }
-        .config-input.mono { font-family: 'JetBrains Mono', 'Fira Code', 'Consolas', monospace; }
-
-        .config-hint { font-size: 11px; color: #3a3a3a; margin-top: 5px; }
-        .config-sublabel {
-            font-size: 10px;
-            font-weight: 600;
-            letter-spacing: 0.04em;
-            color: #5a6a8a;
-            margin: 2px 0 -2px 2px;
-        }
-        .claude-model-chip {
-            font-size: 10px; font-family: 'JetBrains Mono', 'Fira Code', 'Consolas', monospace;
-            background: #2a2a2a; border: 1px solid #3a3a3a; border-radius: 4px;
-            color: #5b7ca8; padding: 3px 8px; cursor: pointer; transition: border-color 0.15s, background 0.15s;
-        }
-        .claude-model-chip:hover { border-color: #5b7ca8; background: #0d2040; }
-
-        /* ── Tools toggles ── */
-        .tools-grid {
-            display: flex;
-            flex-direction: column;
-            gap: 8px;
-        }
-        .config-collapsible {
-            border: 1px solid #242424;
-            border-radius: 4px;
-            background: #1e1e1e;
-            padding: 0;
-        }
-        .config-collapsible[open] { padding-bottom: 8px; }
-        .config-collapsible-summary {
-            cursor: pointer;
-            padding: 10px 12px;
-            font-size: 11px;
-            font-weight: 700;
-            letter-spacing: 0.08em;
-            text-transform: uppercase;
-            color: #5b7ca8;
-            list-style: none;
-            display: flex;
-            align-items: center;
-            gap: 8px;
-            user-select: none;
-        }
+        .config-select { background: var(--vscode-dropdown-background, var(--input)); color: var(--vscode-dropdown-foreground, var(--fg)); border-color: var(--vscode-dropdown-border, var(--input-border)); cursor: pointer; }
+        .config-select:focus, .config-input:focus, .new-cmd-input:focus { border-color: var(--focus); }
+        .config-input::placeholder, .new-cmd-input::placeholder, #user-input::placeholder { color: var(--vscode-input-placeholderForeground, var(--muted)); }
+        .mono, .config-input.mono, .new-cmd-input.mono { font-family: var(--mono); font-size: 12px; }
+        textarea.config-input { resize: vertical; line-height: 1.5; }
+        .claude-model-chip { font-family: var(--mono); font-size: 11px; background: var(--btn2); color: var(--btn2-fg); border: none; border-radius: 4px; padding: 3px 8px; cursor: pointer; }
+        .config-section, .config-collapsible { border: 1px solid var(--border); border-radius: 7px; }
+        .config-section { padding: 10px 12px; }
+        .config-collapsible[open] { padding-bottom: 10px; }
+        .config-collapsible-summary { cursor: pointer; padding: 9px 12px; font-size: 12px; font-weight: 600; list-style: none; display: flex; align-items: center; gap: 8px; user-select: none; }
         .config-collapsible-summary::-webkit-details-marker { display: none; }
-        .config-collapsible-summary::before {
-            content: '▸';
-            font-size: 10px;
-            transition: transform 0.15s;
-        }
+        .config-collapsible-summary::before { content: '▸'; font-size: 10px; color: var(--muted); }
         .config-collapsible[open] > .config-collapsible-summary::before { transform: rotate(90deg); }
-        .config-collapsible-summary:hover { color: #5b9bf5; }
-        .config-collapsible-body {
-            padding: 4px 12px 0 12px;
-            display: flex;
-            flex-direction: column;
-            gap: 8px;
-        }
-        .editor-feature-row {
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-            padding: 8px 10px;
-            background: #161616;
-            border: 1px solid #262626;
-            border-radius: 4px;
-        }
-        .editor-feature-info { display: flex; flex-direction: column; gap: 2px; }
-        .editor-feature-name { font-size: 12px; color: #d8d8d8; font-weight: 500; }
-        .editor-feature-desc { font-size: 10px; color: #7a7a7a; line-height: 1.35; }
+        .config-collapsible-body { padding: 0 12px; display: flex; flex-direction: column; gap: 8px; }
+        .tools-grid { display: flex; flex-direction: column; gap: 8px; }
+        .editor-feature-row, .tool-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 4px 0; }
+        .hybrid-intensity-row { margin-top: 8px; }
+        .cmd-scope-row { display: flex; flex-direction: column; gap: 6px; margin-bottom: 8px; }
+        .cmd-scope-opt, .new-cmd-scope-opt, .new-cmd-toggle { display: flex; align-items: center; gap: 8px; font-size: 12px; cursor: pointer; }
+        input[type="radio"], input[type="checkbox"] { accent-color: var(--btn); }
+        .badge { font-size: 10px; font-weight: 500; padding: 1px 6px; border-radius: 9px; background: var(--vscode-badge-background, var(--soft)); color: var(--vscode-badge-foreground, var(--fg)); white-space: nowrap; }
 
-        .hybrid-intensity-row {
-            margin-top: 10px;
-            padding-top: 10px;
-            border-top: 1px solid #8a94b822;
-        }
-        .hybrid-intensity-segmented {
-            display: flex;
-            border: 1px solid #8a94b844;
-            border-radius: 5px;
-            overflow: hidden;
-        }
-        .hybrid-int-btn {
-            flex: 1;
-            background: none;
-            border: none;
-            color: #6a90b0;
-            cursor: pointer;
-            font-size: 11px;
-            font-weight: 700;
-            letter-spacing: 0.04em;
-            padding: 7px 4px;
-            transition: background 0.12s, color 0.12s;
-            border-right: 1px solid #8a94b822;
-        }
-        .hybrid-int-btn:last-child { border-right: none; }
-        .hybrid-int-btn:hover { background: #202020; color: #c9e8f5; }
-        .hybrid-int-btn.active {
-            background: #8a94b822;
-            color: #8a94b8;
-        }
-
-        .cmd-scope-row {
-            display: flex;
-            flex-direction: column;
-            gap: 6px;
-            padding: 8px 10px;
-            background: #161616;
-            border: 1px solid #262626;
-            border-radius: 4px;
-            margin-bottom: 8px;
-        }
-        .cmd-scope-opt {
-            display: flex;
-            align-items: center;
-            gap: 8px;
-            font-size: 12px;
-            color: #d8d8d8;
-            cursor: pointer;
-        }
-        .cmd-scope-opt input[type="radio"] { accent-color: #5b7ca8; }
-        .cmd-scope-opt strong { color: #d8d8d8; font-weight: 600; }
-        .cmd-open-file-btn {
-            display: inline-flex;
-            align-items: center;
-            gap: 6px;
-            background: none;
-            border: 1px solid #3a3a3a;
-            border-radius: 4px;
-            color: #5b7ca8;
-            cursor: pointer;
-            font-size: 11px;
-            font-weight: 700;
-            letter-spacing: 0.06em;
-            text-transform: uppercase;
-            padding: 6px 12px;
-        }
-        .cmd-open-file-btn:hover { background: #2a2a2a; }
-        .tool-row {
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-            padding: 7px 10px;
-            background: #1e1e1e;
-            border: 1px solid #242424;
-            border-radius: 6px;
-            transition: border-color 0.15s;
-        }
-        .tool-row:has(.tool-toggle:checked) { border-color: #1a3a1a; }
-        .tool-row-info { display: flex; flex-direction: column; gap: 2px; }
-        .tool-row-name { font-size: 12px; font-weight: 600; color: #d8d8d8; }
-        .tool-row-desc { font-size: 10px; color: #767676; }
-
-        .switch {
-            position: relative;
-            display: inline-block;
-            width: 38px;
-            height: 22px;
-            flex-shrink: 0;
-        }
+        .switch { position: relative; display: inline-block; width: 30px; height: 17px; flex-shrink: 0; }
         .switch input { opacity: 0; width: 0; height: 0; }
-        .slider {
-            position: absolute;
-            cursor: pointer;
-            top: 0; left: 0; right: 0; bottom: 0;
-            background-color: #242424;
-            border: 1px solid #333333;
-            transition: .3s;
-            border-radius: 22px;
-        }
-        .slider:before {
-            position: absolute;
-            content: "";
-            height: 14px;
-            width: 14px;
-            left: 3px;
-            bottom: 3px;
-            background-color: #767676;
-            transition: .3s;
-            border-radius: 50%;
-        }
-        .switch input:checked + .slider { background-color: #0d2a0d; border-color: #5a9a6a; }
-        .switch input:checked + .slider:before { background-color: #5a9a6a; transform: translateX(16px); }
+        .slider { position: absolute; cursor: pointer; inset: 0; background: rgba(128, 128, 128, 0.4); border: 1px solid transparent; border-radius: 17px; transition: background 0.15s; }
+        .slider:before { position: absolute; content: ""; height: 11px; width: 11px; left: 2px; top: 2px; background: #fff; border-radius: 50%; transition: transform 0.15s; }
+        .switch input:checked + .slider { background: var(--btn); }
+        .switch input:checked + .slider:before { transform: translateX(13px); }
+        .switch input:focus-visible + .slider { outline: 1px solid var(--focus); outline-offset: 2px; }
+        body.vscode-high-contrast .slider, body.vscode-high-contrast-light .slider { border-color: var(--border); }
 
-        .config-actions {
-            display: flex;
-            gap: 8px;
-            justify-content: flex-end;
-            align-items: center;
-        }
+        .config-actions { display: flex; gap: 8px; justify-content: flex-end; align-items: center; position: sticky; bottom: 0; margin: 0 -16px; padding: 10px 16px; background: var(--bg); border-top: 1px solid var(--border); }
+        #config-feedback { font-size: 12px; color: var(--ok); flex: 1; }
 
-        #config-feedback { font-size: 11px; color: #5a9a6a; flex: 1; }
-
-        .config-save-btn {
-            background: #2a2a2a;
-            border: 1px solid #5b7ca8;
-            color: #5b7ca8;
-            border-radius: 6px;
-            padding: 7px 18px;
-            font-size: 11px;
-            font-weight: 700;
-            letter-spacing: 0.06em;
-            text-transform: uppercase;
-            cursor: pointer;
-            transition: background 0.15s, color 0.15s;
-        }
-        .config-save-btn:hover { background: #5b7ca8; color: #fff; }
-
-        .config-cancel-btn {
-            background: none;
-            border: 1px solid #242424;
-            color: #767676;
-            border-radius: 6px;
-            padding: 7px 18px;
-            font-size: 11px;
-            font-weight: 700;
-            letter-spacing: 0.06em;
-            text-transform: uppercase;
-            cursor: pointer;
-            transition: border-color 0.15s, color 0.15s;
-        }
-        .config-cancel-btn:hover { border-color: #767676; color: #8a8a8a; }
-
-        /* ── Chat ── */
-        #chat-container {
-            flex: 1;
-            overflow-y: auto;
-            padding: 20px 16px;
-            display: flex;
-            flex-direction: column;
-            gap: 20px;
-            scrollbar-width: thin;
-            scrollbar-color: #242424 transparent;
-        }
-
-        /* ── Borda de escuta do JARVIS (estilo Apple Intelligence) ──
-           Overlay fixo por cima de todo o painel; pulsa suavemente em verde
-           quando o Eucode esta ouvindo/gravando. Nao intercepta cliques. */
-        #listen-glow {
-            position: fixed;
-            inset: 0;
-            pointer-events: none;
-            z-index: 99998;
-            border-radius: 10px;
-            opacity: 0;
-            transition: opacity .45s ease;
-            /* dupla sombra interna = borda luminosa suave */
-            box-shadow:
-                inset 0 0 0 2px rgba(34, 197, 94, .55),
-                inset 0 0 22px 4px rgba(34, 197, 94, .35),
-                inset 0 0 60px 10px rgba(34, 197, 94, .12);
-        }
-        #listen-glow.active {
-            opacity: 1;
-            animation: listenPulse 2.6s ease-in-out infinite;
-        }
-        /* Estado "gravando o comando": pulso um pouco mais vivo/rapido. */
-        #listen-glow.recording {
-            animation-duration: 1.5s;
-        }
-        @keyframes listenPulse {
-            0%, 100% {
-                box-shadow:
-                    inset 0 0 0 2px rgba(34, 197, 94, .35),
-                    inset 0 0 18px 3px rgba(34, 197, 94, .22),
-                    inset 0 0 48px 8px rgba(34, 197, 94, .08);
-            }
-            50% {
-                box-shadow:
-                    inset 0 0 0 3px rgba(34, 197, 94, .85),
-                    inset 0 0 30px 6px rgba(34, 197, 94, .5),
-                    inset 0 0 80px 16px rgba(34, 197, 94, .2);
-            }
-        }
-        #chat-container::-webkit-scrollbar { width: 4px; }
-        #chat-container::-webkit-scrollbar-thumb { background: #242424; border-radius: 2px; }
-
-        .message-row { display: flex; flex-direction: column; gap: 5px; max-width: 100%; }
+        /* ── Conversa ── */
+        #chat-container { flex: 1; min-height: 0; overflow-y: auto; padding: 16px 16px 8px; display: flex; flex-direction: column; gap: 16px; }
+        .message-row { display: flex; flex-direction: column; max-width: 100%; }
+        .message-meta { display: none; }
+        .message-bubble { line-height: 1.6; word-break: break-word; min-width: 0; }
+        .message-row.agent .message-bubble { width: 100%; }
         .message-row.user { align-items: flex-end; }
-        .message-row.agent { align-items: flex-start; }
-
-        .message-meta {
-            display: flex;
-            align-items: center;
-            gap: 6px;
-            padding: 0 4px;
-        }
-
-        .message-avatar {
-            width: 18px;
-            height: 18px;
-            border-radius: 4px;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            font-size: 9px;
-            font-weight: 800;
-            letter-spacing: 0.02em;
-            flex-shrink: 0;
-        }
-        .agent .message-avatar { background: #2a2a2a; color: #5b7ca8; }
-        .user .message-avatar { background: #333333; color: #7ab3ff; }
-
-        .message-label {
-            font-size: 10px;
-            font-weight: 700;
-            letter-spacing: 0.08em;
-            text-transform: uppercase;
-        }
-        .agent .message-label { color: #5b7ca8; }
-        .user .message-label { color: #909090; }
-        .msg-mode-badge {
-            display: inline-block;
-            font-size: 8px;
-            font-weight: 700;
-            letter-spacing: 0.08em;
-            padding: 1px 5px;
-            border-radius: 3px;
-            border: 1px solid currentColor;
-            opacity: 0.7;
-            vertical-align: middle;
-        }
-        .msg-mode-badge.chat { color: #9a9a9a; border-color: #4a5a8a; background: #242424; }
-        .message-row.is-chat .message-bubble { border-left: 2px solid #4a5a8a; padding-left: 12px; }
-        .chat-pending-dots {
-            display: inline-flex;
-            gap: 5px;
-            padding: 4px 0;
-        }
-        .chat-pending-dots span {
-            width: 6px; height: 6px;
-            border-radius: 50%;
-            background: #9a9a9a;
-            opacity: 0.4;
-            animation: chat-bounce 1.2s infinite ease-in-out;
-        }
+        .message-row.user .message-bubble { background: var(--vscode-chat-requestBubbleBackground, rgba(128, 128, 128, 0.16)); border-radius: 10px; padding: 8px 12px; max-width: 92%; white-space: pre-wrap; }
+        body.vscode-high-contrast .user .message-bubble, body.vscode-high-contrast-light .user .message-bubble { border: 1px solid var(--border); }
+        .chat-pending-dots { display: inline-flex; gap: 5px; padding: 6px 0; }
+        .chat-pending-dots span { width: 5px; height: 5px; border-radius: 50%; background: var(--muted); animation: tl-pulse 1.2s infinite ease-in-out; }
         .chat-pending-dots span:nth-child(2) { animation-delay: 0.18s; }
         .chat-pending-dots span:nth-child(3) { animation-delay: 0.36s; }
-        @keyframes chat-bounce {
-            0%, 80%, 100% { opacity: 0.3; transform: translateY(0); }
-            40% { opacity: 1; transform: translateY(-3px); }
+
+        /* Borda de escuta do JARVIS: por cima de todo o painel, sem interceptar cliques */
+        #listen-glow { position: fixed; inset: 0; pointer-events: none; z-index: 99998; opacity: 0; transition: opacity .45s ease; box-shadow: inset 0 0 0 2px rgba(34, 197, 94, .55), inset 0 0 22px 4px rgba(34, 197, 94, .35); }
+        #listen-glow.active { opacity: 1; animation: listenPulse 2.6s ease-in-out infinite; }
+        #listen-glow.recording { animation-duration: 1.5s; }
+        @keyframes listenPulse {
+            0%, 100% { box-shadow: inset 0 0 0 2px rgba(34, 197, 94, .35), inset 0 0 18px 3px rgba(34, 197, 94, .22); }
+            50% { box-shadow: inset 0 0 0 3px rgba(34, 197, 94, .85), inset 0 0 30px 6px rgba(34, 197, 94, .5); }
         }
 
-        .message-bubble {
-            padding: 11px 15px;
-            border-radius: 12px;
-            line-height: 1.65;
-            max-width: 90%;
-            word-break: break-word;
-            position: relative;
-        }
+        /* ── Linha do tempo das acoes ── */
+        /* As etapas ficam recolhidas; no chat aparecem so o texto do agente, a
+           lista de tarefas e a linha de atividade, que abre as etapas. */
+        .agent-timeline { display: flex; flex-direction: column; }
+        .agent-timeline:not(.expanded) > .tl-item:not(.tl-response) { display: none; }
+        .agent-timeline:not(.expanded) > .tl-response > .tl-dot, .agent-timeline:not(.expanded) > .tl-item::after { display: none; }
+        .activity { display: flex; align-items: center; gap: 9px; max-width: 100%; margin: 6px 0; padding: 2px 0; background: none; border: none; color: var(--muted); font: inherit; text-align: left; cursor: pointer; }
+        .activity:hover { color: var(--vscode-foreground); }
+        .activity:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: 2px; }
+        .activity-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+        .activity-time { flex-shrink: 0; font-variant-numeric: tabular-nums; }
+        .activity-chevron { flex-shrink: 0; transition: transform .12s; }
+        .activity[aria-expanded="true"] .activity-chevron { transform: rotate(90deg); }
+        .activity-spin { display: grid; grid-template-columns: 3px 3px; gap: 4px; flex-shrink: 0; animation: spin 2.4s steps(8) infinite; }
+        .activity-spin i { width: 3px; height: 3px; border-radius: 50%; background: var(--brand); }
+        .message-bubble:not(.loading) .activity-spin { display: none; }
+        .tl-item { display: flex; align-items: flex-start; gap: 10px; position: relative; padding: 4px 0; }
+        .tl-item:not(:last-child)::after { content: ''; position: absolute; left: 3px; top: 21px; bottom: -7px; width: 1px; background: var(--border); }
+        .tl-dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; margin-top: 7px; background: var(--muted); }
+        .tl-item.done .tl-dot { background: var(--ok); }
+        .tl-item.error .tl-dot { background: var(--err); }
+        .tl-item.active .tl-dot { background: var(--brand); animation: tl-pulse 1.4s ease-in-out infinite; }
+        .tl-item.tl-response .tl-dot, .tl-item.tl-telemetry .tl-dot { background: var(--muted); }
+        @keyframes tl-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.3; } }
+        .tl-body { display: flex; flex-direction: column; flex: 1; min-width: 0; }
+        .tl-text { line-height: 1.6; }
+        .tl-item.done .tl-text, .tl-item.tl-telemetry .tl-text { color: var(--muted); }
+        .tl-item.error .tl-text { color: var(--err); }
+        .tl-filename { font-family: var(--mono); font-size: 0.92em; color: var(--link); }
+        .tl-hybrid-badge, .tl-hybrid-meta { font-size: 11px; color: var(--muted); }
+        .tl-hybrid-detail { font-size: 12px; margin-top: 4px; padding-left: 8px; border-left: 2px solid var(--border); white-space: pre-wrap; }
+        .tl-telemetry .tl-body { flex-direction: row; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; font-size: 11px; }
+        .tl-telemetry-chips { display: flex; gap: 2px 10px; flex-wrap: wrap; }
+        .tl-chip { color: var(--muted); }
+        .tl-stream { white-space: pre-wrap; word-break: break-word; line-height: 1.6; }
 
-        .user .message-bubble {
-            background: linear-gradient(135deg, #2a2a2a 0%, #0f1e35 100%);
-            border: 1px solid #2a4a7a;
-            color: #c9d8f0;
-            border-radius: 12px 12px 2px 12px;
-        }
+        /* ── Cartao IN/OUT das ferramentas ── */
+        .tl-toolcard { margin-top: 4px; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; width: 100%; }
+        .tl-toolcard-header { display: flex; align-items: center; gap: 6px; padding: 4px 10px; cursor: pointer; user-select: none; }
+        .tl-toolcard-header:hover { background: var(--soft); }
+        .tl-toolcard-name { font-family: var(--mono); font-size: 12px; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+        .tl-toolcard-toggle { font-size: 16px; color: var(--muted); }
+        .tl-toolcard.collapsed .tl-toolcard-body { display: none; }
+        .tl-toolcard-body { display: grid; grid-template-columns: auto 1fr; border-top: 1px solid var(--border); }
+        .tl-toolcard-section-label { font-family: var(--mono); font-size: 10px; color: var(--muted); padding: 7px 4px 6px 10px; }
+        .tl-toolcard-in, .tl-toolcard-out { font-family: var(--mono); font-size: 12px; line-height: 1.5; white-space: pre-wrap; word-break: break-word; padding: 5px 10px 6px 6px; max-height: 220px; overflow-y: auto; min-width: 0; }
+        .tl-toolcard-body > :nth-child(n+3) { border-top: 1px solid var(--border); }
+        .tl-toolcard-out-error, .tl-toolcard-error .tl-toolcard-out { color: var(--err); }
 
-        .agent .message-bubble {
-            background: #212121;
-            border: 1px solid #13132a;
-            color: #d8d8d8;
-            border-radius: 12px 12px 12px 2px;
-            width: 100%;
-            max-width: 100%;
-        }
-
-        .agent .message-bubble.loading {
-            color: #767676;
-            font-style: italic;
-            display: flex;
-            flex-wrap: wrap;
-            align-items: center;
-            gap: 8px;
-        }
-
-        /* ── Timeline de ações ── */
-        .agent-timeline {
-            display: flex;
-            flex-direction: column;
-            gap: 0;
-            padding: 2px 0;
-        }
-        .tl-item {
-            display: flex;
-            align-items: flex-start;
-            gap: 10px;
-            position: relative;
-            padding: 3px 0;
-        }
-        /* vertical connector between items */
-        .tl-item:not(:last-child)::after {
-            content: '';
-            position: absolute;
-            left: 6px;
-            top: 18px;
-            bottom: -3px;
-            width: 1px;
-            background: #3a3a3a;
-        }
-        .tl-dot {
-            width: 13px;
-            height: 13px;
-            border-radius: 50%;
-            flex-shrink: 0;
-            margin-top: 2px;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-        }
-        .tl-item.done .tl-dot {
-            background: #0d2a0d;
-            border: 1.5px solid #5a9a6a;
-        }
-        .tl-item.done .tl-dot::after {
-            content: '';
-            width: 5px;
-            height: 5px;
-            border-radius: 50%;
-            background: #5a9a6a;
-        }
-        .tl-item.active .tl-dot {
-            background: #2a2a2a;
-            border: 1.5px solid #5b7ca8;
-            animation: tl-pulse 1.4s ease-in-out infinite;
-        }
-        .tl-item.active .tl-dot::after {
-            content: '';
-            width: 5px;
-            height: 5px;
-            border-radius: 50%;
-            background: #5b7ca8;
-            animation: tl-pulse 1.4s ease-in-out infinite;
-        }
-        @keyframes tl-pulse {
-            0%, 100% { opacity: 1; }
-            50% { opacity: 0.35; }
-        }
-        .tl-text {
-            font-size: 12px;
-            line-height: 1.5;
-            padding-top: 0;
-        }
-        .tl-item.active .tl-text { color: #d8d8d8; }
-        /* sucesso — verde */
-        .tl-item.done .tl-text { color: #2a6a2a; }
-        .tl-item.done .tl-dot  { background: #001400; border-color: #1a7a1a; }
-        .tl-item.done .tl-dot::after { background: #22b022; }
-        /* erro — vermelho */
-        .tl-item.error .tl-text { color: #8a1a1a; }
-        .tl-item.error .tl-dot  { background: #1a0000; border-color: #9a2020; }
-        .tl-item.error .tl-dot::after { background: #cc3030; }
-
-        /* HYBRID — IA paga atuando como suporte (azul neon) */
-        .tl-item.tl-hybrid {
-            flex-direction: row-reverse;
-            justify-content: flex-start;
-            text-align: right;
-            padding-left: 24px;
-        }
-        .tl-item.tl-hybrid::after { display: none; }
-        .tl-item.tl-hybrid .tl-body {
-            background: linear-gradient(90deg, transparent 0%, #20202030 100%);
-            border-right: 2px solid #8a94b8;
-            padding: 4px 10px 4px 10px;
-            border-radius: 4px 0 0 4px;
-            max-width: 90%;
-        }
-        .tl-item.tl-hybrid.active .tl-dot {
-            background: #202020;
-            border: 1.5px solid #8a94b8;
-            animation: tl-pulse 1.4s ease-in-out infinite;
-        }
-        .tl-item.tl-hybrid.active .tl-dot::after { background: #8a94b8; }
-        .tl-item.tl-hybrid.done .tl-dot {
-            background: #202020;
-            border: 1.5px solid #8a94b8;
-        }
-        .tl-item.tl-hybrid.done .tl-dot::after { background: #8a94b8; }
-        .tl-item.tl-hybrid .tl-text { color: #6ad7ee; }
-        .tl-item.tl-hybrid.done .tl-text { color: #8a94b8; }
-        .tl-item.tl-hybrid .tl-hybrid-badge {
-            font-size: 9px;
-            font-weight: 700;
-            text-transform: uppercase;
-            letter-spacing: 0.08em;
-            color: #8a94b8;
-            opacity: 0.75;
-            margin-bottom: 2px;
-            display: block;
-        }
-        .tl-item.tl-hybrid .tl-hybrid-meta {
-            font-size: 10px;
-            color: #4a8090;
-            margin-top: 3px;
-            display: block;
-        }
-        .tl-item.tl-hybrid .tl-hybrid-detail {
-            font-size: 11px;
-            color: #8fb5c5;
-            margin-top: 4px;
-            white-space: pre-wrap;
-            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-        }
-        /* nome de arquivo — amarelo */
-        .tl-filename { color: #c9a020; }
-
-        /* items that contain a terminal or stream expand vertically */
-        .tl-item .tl-body {
-            display: flex;
-            flex-direction: column;
-            flex: 1;
-            min-width: 0;
-        }
-
-        /* Markdown */
+        /* ── Markdown ── */
         .message-bubble p { margin-bottom: 8px; }
         .message-bubble p:last-child { margin-bottom: 0; }
-        .message-bubble strong { color: #e2e8f0; font-weight: 600; }
-        .message-bubble em { color: #8ba3c0; }
-        .message-bubble ul, .message-bubble ol { padding-left: 18px; margin-bottom: 8px; }
+        .message-bubble ul, .message-bubble ol { padding-left: 20px; margin-bottom: 8px; }
         .message-bubble li { margin-bottom: 3px; }
-        .message-bubble h1, .message-bubble h2, .message-bubble h3 {
-            color: #c9d8f0;
-            font-weight: 600;
-            margin: 14px 0 6px;
-            line-height: 1.3;
-        }
-        .message-bubble h1 { font-size: 15px; border-bottom: 1px solid #13132a; padding-bottom: 6px; }
-        .message-bubble h2 { font-size: 13px; }
-        .message-bubble h3 { font-size: 12px; color: #909090; }
-        .message-bubble a { color: #5b7ca8; text-decoration: none; }
-        .message-bubble a:hover { text-decoration: underline; }
+        .message-bubble h1, .message-bubble h2, .message-bubble h3, .message-bubble h4 { font-weight: 600; margin: 14px 0 6px; line-height: 1.3; }
+        .message-bubble div > :is(h1, h2, h3, h4, pre):first-child { margin-top: 0; }
+        .message-bubble h1 { font-size: 1.25em; }
+        .message-bubble h2 { font-size: 1.12em; }
+        .message-bubble h3, .message-bubble h4 { font-size: 1em; }
+        .message-bubble blockquote { border-left: 3px solid var(--border); padding-left: 10px; color: var(--muted); margin-bottom: 8px; }
+        .message-bubble table { border-collapse: collapse; margin: 8px 0; display: block; overflow-x: auto; }
+        .message-bubble th, .message-bubble td { border: 1px solid var(--border); padding: 4px 8px; text-align: left; }
+        .message-bubble code:not(pre code) { background: var(--code); color: var(--vscode-textPreformat-foreground, inherit); padding: 1px 5px; border-radius: 4px; font-family: var(--mono); font-size: 0.92em; }
+        .message-bubble pre { margin: 8px 0; border-radius: 6px; overflow: hidden; border: 1px solid var(--border); }
+        .code-header { padding: 4px 10px; display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid var(--border); font-size: 11px; color: var(--muted); }
+        .copy-btn { font-size: 11px; color: var(--muted); background: none; border: none; cursor: pointer; display: inline-flex; align-items: center; gap: 4px; }
+        .copy-btn:hover { color: var(--fg); }
+        .message-bubble pre code, .message-bubble pre code.hljs { display: block; padding: 10px 12px; font-family: var(--mono); font-size: 12px; line-height: 1.55; overflow-x: auto; background: var(--code); }
+        .msg-image { max-width: 100%; max-height: 260px; border-radius: 6px; margin-bottom: 6px; display: block; }
 
-        .message-bubble code:not(pre code) {
-            background: #0a0a1f;
-            border: 1px solid #1a1a3a;
-            color: #7ab3ff;
-            padding: 1px 6px;
-            border-radius: 4px;
-            font-family: 'JetBrains Mono', 'Fira Code', 'Consolas', monospace;
-            font-size: 11.5px;
-        }
-
-        .message-bubble pre {
-            margin: 10px 0;
-            border-radius: 8px;
-            overflow: hidden;
-            border: 1px solid #242424;
-        }
-
-        .code-header {
-            background: #0d0d20;
-            padding: 6px 14px;
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            border-bottom: 1px solid #242424;
-        }
-        .code-lang {
-            font-size: 10px;
-            font-weight: 700;
-            text-transform: uppercase;
-            letter-spacing: 0.08em;
-            color: #5b7ca8;
-        }
-        .copy-btn {
-            font-size: 10px;
-            color: #767676;
-            background: none;
-            border: none;
-            cursor: pointer;
-            padding: 0;
-            letter-spacing: 0.04em;
-            text-transform: uppercase;
-            transition: color 0.15s;
-            font-weight: 600;
-            display: inline-flex;
-            align-items: center;
-            gap: 3px;
-        }
-        .copy-btn:hover { color: #7ab3ff; }
-
-        .message-bubble pre code {
-            display: block;
-            padding: 14px;
-            font-family: 'JetBrains Mono', 'Fira Code', 'Consolas', monospace;
-            font-size: 12px;
-            line-height: 1.6;
-            overflow-x: auto;
-            background: #080810;
-        }
-
-        /* ── Image preview ── */
-        #image-preview {
-            padding: 6px 16px 0;
-            display: none;
-            align-items: center;
-            gap: 8px;
-            background: #212121;
-        }
-        #image-preview img {
-            height: 44px;
-            border-radius: 6px;
-            border: 1px solid #242424;
-            object-fit: cover;
-        }
-        #image-preview-name { font-size: 11px; color: #767676; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-        #image-remove {
-            background: none;
-            border: none;
-            color: #3a3a3a;
-            cursor: pointer;
-            padding: 2px 4px;
-            transition: color 0.15s;
-            display: inline-flex;
-            align-items: center;
-        }
-        #image-remove:hover { color: #b0605c; }
-
-        .msg-image {
-            max-width: 100%;
-            max-height: 260px;
-            border-radius: 8px;
-            border: 1px solid #242424;
-            margin-bottom: 8px;
-            display: block;
-        }
-
-        /* ── Input area ── */
-        #input-area {
-            padding: 12px 14px;
-            border-top: 1px solid #262626;
-            display: flex;
-            gap: 8px;
-            align-items: center;
-            background: #212121;
-        }
-
-        /* ── Save command banner ── */
-        #save-cmd-banner {
-            display: flex;
-            align-items: center;
-            gap: 8px;
-            padding: 8px 14px;
-            background: #242420;
-            border-top: 1px solid #2a2410;
-            border-bottom: 1px solid #2a2410;
-            font-size: 11px;
-            color: #ddc480;
-        }
-        .save-cmd-btn-yes, .save-cmd-btn-no {
-            background: none;
-            border: 1px solid #ffb84a55;
-            border-radius: 3px;
-            color: #ffb84a;
-            cursor: pointer;
-            font-size: 10px;
-            font-weight: 700;
-            text-transform: uppercase;
-            letter-spacing: 0.06em;
-            padding: 3px 8px;
-            margin-left: auto;
-        }
-        .save-cmd-btn-yes:hover { background: #ffb84a; color: #242420; }
-        .save-cmd-btn-no { margin-left: 4px; border-color: #555; color: #888; }
-        .save-cmd-btn-no:hover { border-color: #888; color: #ccc; }
-
-        /* ── Slash command autocomplete ── */
-        #cmd-autocomplete {
-            position: absolute;
-            bottom: 70px;
-            left: 14px;
-            right: 14px;
-            max-width: 520px;
-            max-height: 240px;
-            overflow-y: auto;
-            background: #1e1e1e;
-            border: 1px solid #333333;
-            border-radius: 6px;
-            box-shadow: 0 4px 12px rgba(0, 0, 0, 0.5);
-            z-index: 100;
-        }
-        .cmd-ac-item {
-            display: flex;
-            align-items: center;
-            gap: 10px;
-            padding: 8px 12px;
-            cursor: pointer;
-            border-bottom: 1px solid #262626;
-        }
-        .cmd-ac-item:last-child { border-bottom: none; }
-        .cmd-ac-item:hover, .cmd-ac-item.selected { background: #2a2a2a; }
-        .cmd-ac-icon {
-            width: 20px;
-            height: 20px;
-            border-radius: 4px;
-            background: #262626;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            flex-shrink: 0;
-        }
-        .cmd-ac-icon.auto { background: #1e2420; color: #5a9a6a; }
-        .cmd-ac-icon.hybrid { background: #202020; color: #8a94b8; }
-        .cmd-ac-icon.both {
-            background: linear-gradient(135deg, #1e2420 50%, #202020 50%);
-            color: #fff;
-        }
-        .cmd-ac-name {
-            font-family: 'JetBrains Mono', 'Fira Code', 'Consolas', monospace;
-            color: #5b7ca8;
-            font-size: 12px;
-            font-weight: 600;
-        }
-        .cmd-ac-desc {
-            color: #8a8a8a;
-            font-size: 11px;
-            margin-left: auto;
-            white-space: nowrap;
-            overflow: hidden;
-            text-overflow: ellipsis;
-            max-width: 280px;
-        }
-        .cmd-ac-empty {
-            padding: 10px 12px;
-            font-size: 11px;
-            color: #7a7a7a;
-            font-style: italic;
-        }
-
-        /* ── New command modal ── */
-        #new-cmd-modal {
-            position: fixed;
-            inset: 0;
-            background: rgba(0, 0, 0, 0.6);
-            z-index: 1000;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            padding: 20px;
-        }
-        #new-cmd-modal.open { display: flex; }
-        .new-cmd-modal-content {
-            background: #212121;
-            border: 1px solid #3a3a3a;
-            border-radius: 8px;
-            width: 100%;
-            max-width: 480px;
-            max-height: 90vh;
-            display: flex;
-            flex-direction: column;
-        }
-        .new-cmd-modal-header {
-            padding: 14px 16px;
-            border-bottom: 1px solid #262626;
-            display: flex;
-            align-items: center;
-            gap: 8px;
-            font-size: 12px;
-            font-weight: 700;
-            letter-spacing: 0.06em;
-            text-transform: uppercase;
-            color: #d8d8d8;
-        }
-        .new-cmd-close {
-            margin-left: auto;
-            background: none;
-            border: none;
-            color: #8a8a8a;
-            cursor: pointer;
-            padding: 2px;
-        }
-        .new-cmd-close:hover { color: #d8d8d8; }
-        .new-cmd-modal-body {
-            padding: 16px;
-            display: flex;
-            flex-direction: column;
-            gap: 6px;
-            overflow-y: auto;
-        }
-        .new-cmd-label {
-            font-size: 10px;
-            font-weight: 700;
-            letter-spacing: 0.06em;
-            text-transform: uppercase;
-            color: #7a7a7a;
-            margin-top: 6px;
-        }
-        .new-cmd-input {
-            background: #1e1e1e;
-            border: 1px solid #242424;
-            border-radius: 4px;
-            color: #d8d8d8;
-            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-            font-size: 12px;
-            padding: 7px 10px;
-            outline: none;
-        }
-        .new-cmd-input.mono { font-family: 'JetBrains Mono', 'Fira Code', 'Consolas', monospace; }
-        .new-cmd-input:focus { border-color: #5b7ca8; }
-        .new-cmd-input[type="text"] { height: 32px; }
-        .new-cmd-toggles {
-            display: flex;
-            flex-direction: column;
-            gap: 6px;
-            margin-top: 8px;
-        }
-        .new-cmd-toggle {
-            display: flex;
-            align-items: center;
-            gap: 8px;
-            font-size: 12px;
-            color: #d8d8d8;
-            cursor: pointer;
-        }
-        .new-cmd-toggle input[type="checkbox"] { accent-color: #5b7ca8; }
-        .new-cmd-scope {
-            display: flex;
-            flex-direction: column;
-            gap: 6px;
-            margin-top: 10px;
-            padding-top: 10px;
-            border-top: 1px solid #262626;
-            font-size: 11px;
-            color: #8a8a8a;
-        }
-        .new-cmd-scope-opt {
-            display: flex;
-            align-items: center;
-            gap: 8px;
-            color: #d8d8d8;
-            cursor: pointer;
-        }
-        .new-cmd-scope-opt input[type="radio"] { accent-color: #5b7ca8; }
-        .new-cmd-error {
-            background: #1a0000;
-            border: 1px solid #9a2020;
-            border-radius: 4px;
-            padding: 6px 10px;
-            font-size: 11px;
-            color: #cc6060;
-            margin-top: 8px;
-        }
-        .new-cmd-modal-footer {
-            padding: 12px 16px;
-            border-top: 1px solid #262626;
-            display: flex;
-            gap: 8px;
-            justify-content: flex-end;
-        }
-        .new-cmd-btn-cancel, .new-cmd-btn-save {
-            background: none;
-            border: 1px solid #3a3a3a;
-            border-radius: 4px;
-            color: #8a8a8a;
-            cursor: pointer;
-            font-size: 11px;
-            font-weight: 700;
-            letter-spacing: 0.06em;
-            text-transform: uppercase;
-            padding: 7px 14px;
-        }
-        .new-cmd-btn-cancel:hover { border-color: #767676; color: #8a8a8a; }
-        .new-cmd-btn-save {
-            border-color: #5b7ca8;
-            color: #5b7ca8;
-        }
-        .new-cmd-btn-save:hover { background: #5b7ca8; color: #fff; }
-
-        .icon-btn {
-            background: none;
-            border: 1px solid #242424;
-            border-radius: 8px;
-            color: #767676;
-            cursor: pointer;
-            padding: 7px 9px;
-            line-height: 1;
-            flex-shrink: 0;
-            display: inline-flex;
-            align-items: center;
-            justify-content: center;
-            transition: border-color 0.15s, color 0.15s, background 0.15s;
-        }
-        .icon-btn:hover { border-color: #5b7ca8; color: #5b7ca8; background: #2a2a2a; }
-        .icon-btn.mic-recording {
-            border-color: #b0524f;
-            color: #b0524f;
-            background: #1a0a0d;
-            animation: mic-pulse 1s ease-in-out infinite;
-        }
-        .icon-btn.mic-transcribing {
-            border-color: #8a94b8;
-            color: #8a94b8;
-            background: #202020;
-        }
-        @keyframes mic-pulse {
-            0%, 100% { box-shadow: 0 0 0 0 rgba(255, 71, 87, 0.5); }
-            50% { box-shadow: 0 0 0 6px rgba(255, 71, 87, 0); }
-        }
-
-        #user-input {
-            flex: 1;
-            background: #1e1e1e;
-            border: 1px solid #242424;
-            border-radius: 8px;
-            padding: 9px 13px;
-            color: #d8d8d8;
-            font-size: 13px;
-            font-family: inherit;
-            resize: none;
-            outline: none;
-            line-height: 1.55;
-            transition: border-color 0.15s, box-shadow 0.15s;
-        }
-        #user-input:focus {
-            border-color: #5b7ca8;
-            box-shadow: 0 0 0 2px #5b7ca820;
-        }
-        #user-input::placeholder { color: #3a3a3a; }
-
-        #send-btn, #stop-btn {
-            border-radius: 8px;
-            padding: 7px 14px;
-            font-size: 12px;
-            font-weight: 700;
-            letter-spacing: 0.06em;
-            text-transform: uppercase;
-            cursor: pointer;
-            white-space: nowrap;
-            flex-shrink: 0;
-            display: inline-flex;
-            align-items: center;
-            gap: 5px;
-            transition: background 0.15s, color 0.15s;
-        }
-        #send-btn {
-            background: #2a2a2a;
-            border: 1px solid #5b7ca8;
-            color: #5b7ca8;
-        }
-        #send-btn:hover { background: #5b7ca8; color: #fff; }
-        #send-btn:disabled { opacity: 0.3; cursor: not-allowed; }
-        #stop-btn {
-            background: #1a0a0a;
-            border: 1px solid #9a4a42;
-            color: #b0605c;
-            /* visibility (nao display): o botao fica sempre no fluxo do flexbox,
-               so invisivel/inerte quando o agente nao esta rodando. Se ele fosse
-               inserido/removido do layout no exato instante em que a resposta
-               comeca a chegar, o botao Enviar/Injetar salta de lugar bem quando
-               o usuario mais provavelmente vai clicar ali de novo — um clique
-               destinado ao Enviar acaba caindo no Stop recem-aparecido e cancela
-               a execucao sem o usuario perceber. */
-            visibility: hidden;
-            pointer-events: none;
-        }
-        #stop-btn:hover { background: #9a4a42; color: #fff; }
-
-        /* ── Context files bar ── */
-        #context-bar {
-            display: none;
-            padding: 5px 14px;
-            gap: 6px;
-            flex-wrap: wrap;
-            border-top: 1px solid #262626;
-            background: #1e1e1e;
-        }
+        /* ── Caixa de mensagem ── */
+        #composer { padding: 6px 12px 12px; flex-shrink: 0; }
+        #input-area { position: relative; background: var(--input); border: 1px solid var(--input-border); border-radius: 10px; }
+        #input-area:focus-within { border-color: var(--brand); }
+        #user-input { display: block; width: 100%; background: none; border: none; outline: none; resize: none; padding: 10px 12px 6px; color: var(--vscode-input-foreground, var(--fg)); font-size: inherit; line-height: 1.5; max-height: 140px; }
+        #user-input::placeholder { font-style: italic; }
+        .composer-bar { display: flex; align-items: center; gap: 2px; padding: 4px 6px 6px; }
+        .composer-chip { background: none; border: none; border-radius: 5px; height: 26px; padding: 0 6px; font-size: 12px; color: var(--muted); display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; min-width: 0; }
+        button.composer-chip { cursor: pointer; }
+        button.composer-chip:hover { background: var(--hover); color: var(--fg); }
+        #modes-btn { flex-shrink: 0; }
+        .modes-summary.has-active { color: var(--brand); }
+        #model-btn { flex: 0 1 auto; }
+        #model-name { overflow: hidden; text-overflow: ellipsis; }
+        #token-counter { flex-shrink: 0; }
+        .composer-spacer { flex: 1; }
+        #context-bar { display: none; gap: 4px; min-width: 0; flex: 0 1 auto; }
         #context-bar.has-files { display: flex; }
-        .context-file {
-            font-size: 10px;
-            color: #767676;
-            background: #212121;
-            border: 1px solid #242424;
-            border-radius: 4px;
-            padding: 2px 7px;
-            display: inline-flex;
-            align-items: center;
-            gap: 4px;
-        }
-        .context-file .mi { font-size: 11px; }
+        #context-bar.expanded { order: 10; flex: 1 0 100%; flex-wrap: wrap; }
+        .composer-bar:has(#context-bar.expanded) { flex-wrap: wrap; }
+        .context-file { font-size: 11px; color: var(--muted); border: 1px solid var(--border); border-radius: 5px; padding: 1px 6px; height: 21px; display: inline-flex; align-items: center; background: none; min-width: 0; }
+        .context-file span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        button.context-file { cursor: pointer; flex-shrink: 0; }
+        @media (max-width: 460px) { #token-counter { display: none !important; } }
+        @media (max-width: 360px) { #context-bar:not(.expanded) .context-file:not(button) { display: none; } }
+        #send-btn, #stop-btn { width: 26px; height: 26px; border: none; border-radius: 6px; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; margin-left: 4px; }
+        #send-btn { background: var(--brand); color: #fff; }
+        body.vscode-high-contrast #send-btn, body.vscode-high-contrast-light #send-btn { background: var(--btn); color: var(--btn-fg); border: 1px solid var(--border); }
+        /* visibility, e nao display: se o Parar entrasse no layout quando a resposta
+           comeca, o Enviar mudaria de lugar e o clique destinado a ele cancelaria a
+           execucao. */
+        #stop-btn { background: var(--btn2); color: var(--btn2-fg); visibility: hidden; pointer-events: none; }
+        #image-preview { padding: 8px 12px 0; display: none; align-items: center; gap: 8px; }
+        #image-preview img { height: 40px; border-radius: 5px; object-fit: cover; }
+        #image-preview-name { font-size: 12px; color: var(--muted); flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        #image-remove { background: none; border: none; color: var(--muted); cursor: pointer; padding: 3px; border-radius: 4px; display: inline-flex; }
+        #image-remove:hover { background: var(--hover); }
+        #save-cmd-banner { display: flex; align-items: center; gap: 8px; padding: 6px 4px; font-size: 12px; color: var(--muted); }
+        #save-cmd-banner > span:not(.mi) { flex: 1; }
 
-        /* ── Tool card (IN/OUT, colapsavel) — estilo Claude Code. Usado tanto
-           pelo terminal ao vivo do run_command (startTerminal/appendCommandChunk/
-           finalizeTerminal) quanto pelo card generico das demais ferramentas
-           (renderToolResult). ── */
-        .tl-toolcard {
-            margin-top: 6px;
-            background: #1e1e1e;
-            border: 1px solid #333333;
-            border-radius: 6px;
-            overflow: hidden;
-            width: 100%;
-        }
-        .tl-toolcard-header {
-            display: flex;
-            align-items: center;
-            gap: 6px;
-            padding: 5px 10px;
-            background: #242424;
-            cursor: pointer;
-            user-select: none;
-        }
-        .tl-toolcard-name {
-            font-family: 'JetBrains Mono', 'Fira Code', 'Consolas', monospace;
-            font-size: 10px;
-            color: #b0b0b0;
-            flex: 1;
-        }
-        .tl-toolcard-toggle { font-size: 10px; color: #6a6a6a; transition: transform 0.2s; }
-        .tl-toolcard.collapsed .tl-toolcard-body { display: none; }
-        .tl-toolcard-body { border-top: 1px solid #333333; }
-        .tl-toolcard-section-label {
-            font-size: 9px;
-            font-weight: 700;
-            letter-spacing: 0.08em;
-            color: #6a6a6a;
-            padding: 6px 10px 2px;
-        }
-        .tl-toolcard-in, .tl-toolcard-out {
-            font-family: 'JetBrains Mono', 'Fira Code', 'Consolas', monospace;
-            font-size: 11px;
-            color: #d8d8d8;
-            white-space: pre-wrap;
-            word-break: break-all;
-            padding: 0 10px 8px;
-            max-height: 220px;
-            overflow-y: auto;
-            line-height: 1.5;
-        }
-        .tl-toolcard-out-error { color: #b0524f; }
-        .tl-toolcard.tl-toolcard-error { border-color: #9a4a42; }
-        .tl-toolcard.tl-toolcard-error .tl-toolcard-out { color: #b0524f; }
+        #cmd-autocomplete { position: absolute; bottom: calc(100% + 6px); left: 0; right: 0; max-height: 240px; overflow-y: auto; background: var(--popup); border: 1px solid var(--border); border-radius: 8px; padding: 4px; box-shadow: 0 4px 16px var(--vscode-widget-shadow, rgba(0, 0, 0, 0.3)); z-index: 100; }
+        .cmd-ac-item { display: flex; align-items: center; gap: 8px; padding: 5px 8px; cursor: pointer; border-radius: 5px; }
+        .cmd-ac-item:hover { background: var(--vscode-list-hoverBackground, var(--hover)); }
+        .cmd-ac-item.selected { background: var(--vscode-list-activeSelectionBackground, var(--hover)); color: var(--vscode-list-activeSelectionForeground, var(--fg)); }
+        .cmd-ac-icon { display: flex; }
+        .cmd-ac-name { font-family: var(--mono); font-size: 12px; flex: 0 0 auto; max-width: 65%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .cmd-ac-desc { opacity: 0.75; font-size: 12px; flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+        .cmd-ac-empty { padding: 8px; font-size: 12px; color: var(--muted); }
 
-        /* ── Resposta final do modelo na timeline ── */
-        .tl-item.tl-response .tl-text { color: #d8d8d8 !important; font-style: normal; }
-        .tl-item.tl-response .tl-dot { background: #1c1c1c !important; border-color: #5b7ca8 !important; }
-        .tl-item.tl-response .tl-dot::after { background: #5b7ca8 !important; }
-        .tl-item.tl-response .tl-body > div { color: #d8d8d8; font-size: 13px; line-height: 1.7; }
-        .tl-item.tl-response .tl-body > div p { margin: 0 0 8px; }
-        .tl-item.tl-response .tl-body > div p:last-child { margin-bottom: 0; }
-        .tl-item.tl-response .tl-body > div code { background: #262626; padding: 2px 5px; border-radius: 4px; font-size: 12px; }
-        .tl-item.tl-response .tl-body > div pre { background: #262626; padding: 12px; border-radius: 6px; overflow-x: auto; margin: 8px 0; }
+        /* ── Novo comando ── */
+        #new-cmd-modal { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.45); z-index: 1000; display: flex; align-items: center; justify-content: center; padding: 16px; }
+        .new-cmd-modal-content { background: var(--popup); border: 1px solid var(--border); border-radius: 9px; width: 100%; max-width: 480px; max-height: 90vh; display: flex; flex-direction: column; }
+        .new-cmd-modal-header { padding: 12px 14px; display: flex; align-items: center; gap: 8px; font-weight: 600; }
+        .new-cmd-close { margin-left: auto; background: none; border: none; cursor: pointer; padding: 3px; border-radius: 4px; display: flex; }
+        .new-cmd-close:hover { background: var(--hover); }
+        .new-cmd-modal-body { padding: 0 14px 14px; display: flex; flex-direction: column; gap: 6px; overflow-y: auto; }
+        .new-cmd-label { margin: 6px 0 0; }
+        .new-cmd-toggles, .new-cmd-scope { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; font-size: 12px; }
+        .new-cmd-error { border: 1px solid var(--err); border-radius: 5px; padding: 6px 10px; font-size: 12px; color: var(--err); margin-top: 8px; }
+        .new-cmd-modal-footer { padding: 10px 14px; border-top: 1px solid var(--border); display: flex; gap: 8px; justify-content: flex-end; }
 
-        /* ── Telemetry item ── */
-        .tl-item.tl-telemetry .tl-dot { background: #1c1c1c !important; border-color: #444 !important; }
-        .tl-item.tl-telemetry .tl-dot::after { background: #555 !important; }
-        .tl-item.tl-telemetry .tl-text { color: #555e6b !important; font-size: 11px; font-style: normal; letter-spacing: 0.02em; }
-        .tl-telemetry-chips { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 4px; }
-        .tl-chip { background: #262626; border: 1px solid #222; border-radius: 4px; padding: 2px 7px; font-size: 10px; color: #7a7a7a; }
-        .tl-chip span { color: #8a8a8a; }
+        /* ── Aprovacoes e diff ── */
+        .confirm-card { border: 1px solid var(--border); border-radius: 8px; overflow: hidden; width: 100%; background: var(--popup); }
+        .confirm-card-header { padding: 8px 12px; display: flex; align-items: center; gap: 8px; }
+        .confirm-card-icon { display: flex; color: var(--muted); }
+        .confirm-card-title { font-weight: 600; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .confirm-card-badge { font-size: 11px; }
+        .confirm-card-badge.new { color: var(--ok); }
+        .confirm-card-badge.edit { color: var(--warn); }
+        .confirm-command { font-family: var(--mono); font-size: 12px; line-height: 1.5; background: var(--code); border-radius: 5px; margin: 0 12px 8px; padding: 8px 10px; white-space: pre-wrap; word-break: break-word; max-height: 240px; overflow-y: auto; }
+        .confirm-note { padding: 0 12px 4px; font-size: 11px; color: var(--muted); word-break: break-word; }
+        .confirm-actions { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 12px 10px; justify-content: flex-end; }
+        .confirm-decided { font-size: 12px; padding: 8px 12px; }
+        .confirm-decided.accepted { color: var(--ok); }
+        .confirm-decided.rejected { color: var(--err); }
+        .confirm-diff { max-height: 420px; overflow: auto; background: var(--vscode-editor-background); color: var(--vscode-editor-foreground); border-block: 1px solid var(--border); font-family: var(--mono); font-size: 12px; line-height: 1.6; }
+        .diff-empty { padding: 10px 12px; color: var(--muted); }
+        .diff-hunk-header { background: var(--soft); color: var(--muted); font-size: 11px; user-select: none; }
+        .diff-hunk-header .diff-ln { display: inline-block; width: 38px; }
+        .diff-line { display: flex; min-height: 19px; }
+        .diff-line.removed { background: var(--vscode-diffEditor-removedLineBackground, var(--vscode-diffEditor-removedTextBackground, rgba(229, 83, 75, 0.2))); }
+        .diff-line.added { background: var(--vscode-diffEditor-insertedLineBackground, var(--vscode-diffEditor-insertedTextBackground, rgba(63, 166, 106, 0.2))); }
+        .diff-ln-col { display: inline-flex; flex-shrink: 0; user-select: none; }
+        .diff-ln-num { width: 38px; text-align: right; padding-right: 6px; color: var(--vscode-editorLineNumber-foreground, var(--muted)); font-size: 11px; }
+        .diff-sign-col { width: 14px; text-align: center; flex-shrink: 0; }
+        .diff-content { flex: 1; padding: 0 8px; white-space: pre; }
 
-        .continue-btn {
-            margin-top: 10px;
-            background: #2a2a2a;
-            border: 1px solid #5b7ca8;
-            border-radius: 4px;
-            color: #5b7ca8;
-            cursor: pointer;
-            font-size: 11px;
-            font-weight: 700;
-            letter-spacing: 0.06em;
-            text-transform: uppercase;
-            padding: 6px 12px;
-            display: inline-flex;
-            align-items: center;
-            gap: 6px;
-            transition: background 0.15s, color 0.15s;
-        }
-        .continue-btn:hover:not(:disabled) { background: #5b7ca8; color: #fff; }
-        .continue-btn:disabled { opacity: 0.5; cursor: not-allowed; }
-
-        /* ── Streaming text inside timeline ── */
-        .tl-stream {
-            margin-top: 8px;
-            color: #d8d8d8;
-            white-space: pre-wrap;
-            word-break: break-word;
-            font-size: 12px;
-            line-height: 1.6;
-        }
-
-        @keyframes pulse-dot {
-            0%, 100% { opacity: 1; transform: scale(1); }
-            50% { opacity: 0.3; transform: scale(0.7); }
-        }
-
-        /* ── Confirm write card ── */
-        .confirm-card {
-            border: 1px solid #2a4a7a;
-            border-radius: 10px;
-            background: #181818;
-            overflow: hidden;
-            width: 100%;
-        }
-
-        .confirm-card-header {
-            padding: 10px 14px;
-            background: #202020;
-            border-bottom: 1px solid #2a2a2a;
-            display: flex;
-            align-items: center;
-            gap: 8px;
-        }
-
-        .confirm-card-icon {
-            width: 16px;
-            height: 16px;
-            border-radius: 3px;
-            background: #1a3a6a;
-            color: #5b7ca8;
-            font-size: 9px;
-            font-weight: 800;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            flex-shrink: 0;
-        }
-
-        .confirm-card-title {
-            font-size: 11px;
-            font-weight: 700;
-            color: #7ab3ff;
-            flex: 1;
-            overflow: hidden;
-            text-overflow: ellipsis;
-            white-space: nowrap;
-            letter-spacing: 0.02em;
-        }
-
-        .confirm-card-badge {
-            font-size: 9px;
-            font-weight: 700;
-            letter-spacing: 0.08em;
-            text-transform: uppercase;
-            padding: 2px 7px;
-            border-radius: 3px;
-        }
-        .confirm-card-badge.new { background: #0d2a1a; color: #5a9a6a; border: 1px solid #5a9a6a44; }
-        .confirm-card-badge.edit { background: #242420; color: #f59e0b; border: 1px solid #f59e0b44; }
-
-        .confirm-diff {
-            max-height: 420px;
-            overflow-y: auto;
-            scrollbar-width: thin;
-            scrollbar-color: #2a2a3e transparent;
-            background: #1e1e1e;
-        }
-
-        .diff-hunk-header {
-            font-family: 'Consolas', 'JetBrains Mono', monospace;
-            font-size: 11px;
-            color: #6f96b8;
-            background: #0d1926;
-            padding: 2px 0;
-            border-top: 1px solid #3a3a3a;
-            border-bottom: 1px solid #3a3a3a;
-            user-select: none;
-        }
-        .diff-hunk-header .diff-ln {
-            display: inline-block;
-            width: 38px;
-            text-align: right;
-            padding-right: 8px;
-            color: #767676;
-        }
-        .diff-hunk-header .diff-ln + .diff-ln { width: 38px; }
-        .diff-hunk-header .diff-sign { display: inline-block; width: 14px; color: #6f96b8; }
-        .diff-hunk-header .diff-text { color: #6f96b8; font-style: italic; }
-
-        .diff-line {
-            display: flex;
-            align-items: stretch;
-            font-family: 'Consolas', 'JetBrains Mono', 'Fira Code', monospace;
-            font-size: 12px;
-            line-height: 1.6;
-            min-height: 19px;
-        }
-        .diff-line:hover { background: rgba(255,255,255,0.03); }
-
-        .diff-line.removed { background: #3f1f1f; }
-        .diff-line.removed:hover { background: #4a2020; }
-        .diff-line.added   { background: #1a2f1a; }
-        .diff-line.added:hover   { background: #1f3a1f; }
-        .diff-line.context { background: transparent; }
-
-        .diff-ln-col {
-            display: inline-flex;
-            flex-shrink: 0;
-            user-select: none;
-        }
-        .diff-ln-num {
-            width: 38px;
-            text-align: right;
-            padding: 0 6px 0 0;
-            color: #4a4a6a;
-            font-size: 11px;
-            line-height: 1.6;
-            background: #252526;
-            border-right: 1px solid #2d2d2d;
-        }
-        .diff-line.removed .diff-ln-num { background: #2d1515; color: #7a3a3a; }
-        .diff-line.added   .diff-ln-num { background: #152515; color: #3a7a3a; }
-
-        .diff-sign-col {
-            width: 14px;
-            text-align: center;
-            flex-shrink: 0;
-            font-size: 12px;
-            line-height: 1.6;
-            padding: 0 2px;
-        }
-        .diff-line.removed .diff-sign-col { color: #f14c4c; }
-        .diff-line.added   .diff-sign-col { color: #23d18b; }
-        .diff-line.context .diff-sign-col { color: transparent; }
-
-        .diff-content {
-            flex: 1;
-            padding: 0 8px;
-            white-space: pre;
-            overflow: hidden;
-            text-overflow: ellipsis;
-        }
-        /* Sobrescreve cores do hljs apenas dentro do diff para não colidir */
-        .diff-content .hljs-keyword   { color: #6f96b8; }
-        .diff-content .hljs-string    { color: #ce9178; }
-        .diff-content .hljs-comment   { color: #6a9955; font-style: italic; }
-        .diff-content .hljs-number    { color: #b5cea8; }
-        .diff-content .hljs-built_in  { color: #4ec9b0; }
-        .diff-content .hljs-title     { color: #dcdcaa; }
-        .diff-content .hljs-params    { color: #9cdcfe; }
-        .diff-content .hljs-variable  { color: #9cdcfe; }
-        .diff-content .hljs-attr      { color: #9cdcfe; }
-        .diff-content .hljs-type      { color: #4ec9b0; }
-        .diff-content .hljs-literal   { color: #6f96b8; }
-        .diff-content .hljs-operator  { color: #d4d4d4; }
-        .diff-line.removed .diff-content { color: #f4a0a0; }
-        .diff-line.added   .diff-content { color: #a0d4a0; }
-        .diff-line.context .diff-content { color: #d4d4d4; }
-
-        .confirm-actions {
-            display: flex;
-            gap: 8px;
-            padding: 10px 14px;
-            border-top: 1px solid #2a2a2a;
-            background: #202020;
-            justify-content: flex-end;
-        }
-
-        .confirm-accept-btn {
-            background: #0d2a1a;
-            border: 1px solid #5a9a6a;
-            color: #5a9a6a;
-            border-radius: 6px;
-            padding: 6px 16px;
-            font-size: 11px;
-            font-weight: 700;
-            letter-spacing: 0.06em;
-            text-transform: uppercase;
-            cursor: pointer;
-            display: inline-flex;
-            align-items: center;
-            gap: 5px;
-            transition: background 0.15s, color 0.15s;
-        }
-        .confirm-accept-btn:hover { background: #5a9a6a; color: #000; }
-
-        .confirm-reject-btn {
-            background: none;
-            border: 1px solid #3a1a1a;
-            color: #805050;
-            border-radius: 6px;
-            padding: 6px 16px;
-            display: inline-flex;
-            align-items: center;
-            gap: 5px;
-            font-size: 11px;
-            font-weight: 700;
-            letter-spacing: 0.06em;
-            text-transform: uppercase;
-            cursor: pointer;
-            transition: border-color 0.15s, color 0.15s;
-        }
-        .confirm-reject-btn:hover { border-color: #b0605c; color: #b0605c; }
-
-        .confirm-decided {
-            font-size: 11px;
-            font-weight: 700;
-            letter-spacing: 0.06em;
-            text-transform: uppercase;
-            padding: 10px 14px;
-            border-top: 1px solid #2a2a2a;
-            background: #202020;
-        }
-        .confirm-decided.accepted { color: #5a9a6a; }
-        .confirm-decided.rejected { color: #b0605c; }
-
-        /* ── Todo list ── */
-        .todo-card {
-            border: 1px solid #333333;
-            border-radius: 8px;
-            background: #181818;
-            overflow: hidden;
-            width: 100%;
-            margin-top: 4px;
-        }
-        .todo-header {
-            padding: 7px 12px;
-            background: #202020;
-            border-bottom: 1px solid #2a2a2a;
-            font-size: 10px;
-            font-weight: 700;
-            letter-spacing: 0.1em;
-            text-transform: uppercase;
-            color: #767676;
-            display: flex;
-            align-items: center;
-            gap: 6px;
-        }
-        .todo-list { padding: 6px 0; }
-        .todo-item {
-            display: flex;
-            align-items: center;
-            gap: 8px;
-            padding: 5px 12px;
-            font-size: 12px;
-            line-height: 1.4;
-        }
-        .todo-icon {
-            width: 14px;
-            height: 14px;
-            border-radius: 50%;
-            flex-shrink: 0;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            font-size: 9px;
-        }
-        .todo-item.pending .todo-icon   { border: 1.5px solid #3a3a3a; color: transparent; }
-        .todo-item.in_progress .todo-icon { border: 1.5px solid #5b7ca8; background: #2a2a2a; }
-        .todo-item.completed .todo-icon { background: #5a9a6a; border: 1.5px solid #5a9a6a; }
-        .todo-item.pending   .todo-text { color: #767676; }
-        .todo-item.in_progress .todo-text { color: #d8d8d8; font-weight: 600; }
-        .todo-item.completed .todo-text { color: #3a6a3a; text-decoration: line-through; }
-        .todo-spinner {
-            width: 8px; height: 8px;
-            border: 1.5px solid #5b7ca8;
-            border-top-color: transparent;
-            border-radius: 50%;
-            animation: spin 0.7s linear infinite;
-        }
+        /* ── Tarefas ── */
+        .todo-card { border: 1px solid var(--border); border-radius: 9px; width: 100%; margin: 8px 0; padding: 8px 0; }
+        .todo-header { padding: 2px 12px 6px; font-weight: 600; line-height: 1.45; }
+        .todo-item { display: flex; align-items: center; gap: 8px; padding: 3px 12px; line-height: 1.45; }
+        .todo-icon { width: 13px; height: 13px; border-radius: 50%; border: 1.5px dashed var(--muted); flex-shrink: 0; display: flex; align-items: center; justify-content: center; }
+        .todo-item.in_progress .todo-icon { border: none; }
+        .todo-item.completed .todo-icon { background: var(--muted); border: none; color: var(--vscode-sideBar-background); }
+        .todo-text { color: var(--muted); min-width: 0; overflow-wrap: anywhere; }
+        .todo-item.in_progress .todo-text { color: var(--vscode-foreground); }
+        .todo-spinner { width: 13px; height: 13px; flex-shrink: 0; border: 1.5px solid var(--muted); border-radius: 50%; }
+        .message-bubble.loading .todo-spinner { border-top-color: transparent; animation: spin 0.9s linear infinite; }
         @keyframes spin { to { transform: rotate(360deg); } }
 
-        /* ── Divider de data ── */
-        .day-divider {
-            display: flex;
-            align-items: center;
-            gap: 10px;
-            color: #333333;
-            font-size: 10px;
-            font-weight: 600;
-            letter-spacing: 0.08em;
-            text-transform: uppercase;
-        }
-        .day-divider::before, .day-divider::after {
-            content: '';
-            flex: 1;
-            height: 1px;
-            background: #13132a;
-        }
+        /* ── Servidores MCP ── */
+        .mcp-top { position: sticky; top: 0; z-index: 5; background: var(--bg); padding: 10px 16px 0; border-bottom: 1px solid var(--border); }
+        .mcp-top-row { display: flex; align-items: center; gap: 2px; font-weight: 600; }
+        .mcp-top-row > span { flex: 1; }
+        .mcp-tabs { display: flex; gap: 16px; margin-top: 6px; }
+        .mcp-tab { background: none; border: none; border-bottom: 2px solid transparent; padding: 6px 0; cursor: pointer; font-size: 13px; color: var(--muted); }
+        .mcp-tab:hover { color: var(--fg); }
+        .mcp-tab.active { color: var(--fg); border-bottom-color: var(--brand); }
+        .mcp-view { display: none; flex-direction: column; gap: 10px; padding: 14px 16px 20px; }
+        .mcp-view.active { display: flex; }
+        .mcp-error { margin: 12px 16px 0; padding: 7px 10px; border: 1px solid var(--err); border-radius: 5px; color: var(--err); font-size: 12px; word-break: break-word; }
+        .mcp-card { border: 1px solid var(--border); border-radius: 7px; padding: 10px 12px; display: flex; flex-direction: column; gap: 4px; }
+        .mcp-card-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+        .mcp-card-name { font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .mcp-card-head .grow { flex: 1; }
+        .mcp-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); flex-shrink: 0; }
+        .mcp-dot.ready { background: var(--ok); }
+        .mcp-dot.error { background: var(--err); }
+        .mcp-dot.blocked { background: var(--warn); }
+        .mcp-dot.connecting { background: var(--brand); animation: tl-pulse 1.4s infinite; }
+        .mcp-note { font-size: 12px; color: var(--muted); line-height: 1.45; word-break: break-word; }
+        .mcp-note.err { color: var(--err); }
+        .mcp-target { font-family: var(--mono); font-size: 11px; color: var(--muted); word-break: break-all; }
+        .mcp-empty { text-align: center; padding: 28px 12px; color: var(--muted); display: flex; flex-direction: column; gap: 12px; align-items: center; }
+        .mcp-form { display: flex; flex-direction: column; gap: 12px; }
+        .mcp-form[hidden], .mcp-field[hidden] { display: none; }
+        .mcp-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+        .mcp-section { font-size: 12px; font-weight: 600; margin-top: 6px; }
+        .mcp-search { display: flex; gap: 6px; }
+        .mcp-card .mcp-form { margin-top: 8px; padding-top: 10px; border-top: 1px solid var(--border); }
+        .btn.small { padding: 3px 10px; }
     </style>
 </head>
 <body>
@@ -1704,41 +419,15 @@
 
     <div id="header">
         <div id="status-dot"></div>
-        <span class="title">Eucode IA</span>
+        <span class="title" id="chat-title">Eucode IA</span>
         <button id="history-btn" class="hidden"></button>
-        <div id="token-counter" class="header-token small" title="Contador de tokens">Tokens: 0</div>
-        <div id="modes-wrapper" class="modes-wrapper">
-            <button id="modes-btn" class="header-btn" title="Modos do agente"><span class="mi" style="font-size:14px">tune</span>Modos<span id="modes-summary" class="modes-summary"></span></button>
-            <div id="modes-dropdown" class="modes-dropdown">
-                <div class="modes-section-label">Tipo de interacao</div>
-                <div class="modes-segmented">
-                    <button id="mode-dev" class="modes-seg-btn active" data-mode="dev">DEV</button>
-                    <button id="mode-chat" class="modes-seg-btn" data-mode="chat">CHAT</button>
-                </div>
-                <div class="modes-section-label">Modos do agente</div>
-                <label class="modes-toggle-row">
-                    <div class="modes-toggle-info">
-                        <span class="modes-toggle-name"><span class="mi" style="font-size:13px;color:#5a9a6a">bolt</span>Auto</span>
-                        <span class="modes-toggle-desc">Escreve, testa e corrige sem pedir aprovacao</span>
-                    </div>
-                    <label class="switch"><input type="checkbox" id="mode-auto"><span class="slider"></span></label>
-                </label>
-                <label class="modes-toggle-row">
-                    <div class="modes-toggle-info">
-                        <span class="modes-toggle-name"><span class="mi" style="font-size:13px;color:#8a94b8">diamond</span>Hybrid</span>
-                        <span class="modes-toggle-desc">IA paga como suporte estrategico ao local</span>
-                    </div>
-                    <label class="switch"><input type="checkbox" id="mode-hybrid"><span class="slider"></span></label>
-                </label>
-                <div id="modes-chat-notice" class="modes-chat-notice" style="display:none;">
-                    Modo CHAT: o agente conversa livremente sem acessar arquivos ou comandos. Auto e Hybrid ficam desabilitados.
-                </div>
-            </div>
-        </div>
-        <button id="hybrid-btn" class="hidden" style="display:none"></button>
-        <button id="auto-btn" class="hidden" style="display:none"></button>
-        <button id="sessions-btn" class="header-btn"><span class="mi" style="font-size:14px">forum</span>Sessoes</button>
-        <button id="new-session-btn" class="header-btn"><span class="mi" style="font-size:14px">add</span>Novo chat</button>
+        <button id="hybrid-btn" class="hidden"></button>
+        <button id="auto-btn" class="hidden"></button>
+        <button id="skills-btn" class="header-btn" title="Skills" aria-label="Skills"><svg class="ico" viewBox="0 0 16 16"><path d="M8 4c-1.5-1-3.5-1.2-5.5-1v9.5c2-.2 4 0 5.5 1 1.500-1 3.500-1.200 5.500-1V3C11.500 2.800 9.500 3 8 4zM8 4v9.500"/></svg></button>
+        <button id="mcp-btn" class="header-btn" title="Servidores MCP" aria-label="Servidores MCP"><svg class="ico" viewBox="0 0 16 16"><path d="M6 2v3.5M10 2v3.5M4 5.5h8v2.5a4 4 0 0 1-8 0zM8 12v2.5"/></svg></button>
+        <button id="sessions-btn" class="header-btn" title="Historico de sessoes" aria-label="Historico de sessoes"><svg class="ico" viewBox="0 0 16 16"><path d="M8 2.5a5.5 5.5 0 1 1-5.2 3.7M2.5 3v3.3h3.3M8 5v3.2l2.2 1.3"/></svg></button>
+        <button id="config-btn" class="header-btn" title="Configuracoes" aria-label="Configuracoes"><svg class="ico" viewBox="0 0 16 16"><path d="M12.6 6.9L14.2 7.0L14.2 9.0L12.6 9.1L12.0 10.5L13.1 11.7L11.7 13.1L10.5 12.0L9.1 12.6L9.0 14.2L7.0 14.2L6.9 12.6L5.5 12.0L4.3 13.1L2.9 11.7L4.0 10.5L3.4 9.1L1.8 9.0L1.8 7.0L3.4 6.9L4.0 5.5L2.9 4.3L4.3 2.9L5.5 4.0L6.9 3.4L7.0 1.8L9.0 1.8L9.1 3.4L10.5 4.0L11.7 2.9L13.1 4.3L12.0 5.5zM8 6a2 2 0 1 0 0 4a2 2 0 1 0 0-4"/></svg></button>
+        <button id="new-session-btn" class="header-btn" title="Novo chat" aria-label="Novo chat"><svg class="ico" viewBox="0 0 16 16"><path d="M8 3v10M3 8h10"/></svg></button>
     </div>
 
     <div id="sessions-panel">
@@ -1772,10 +461,10 @@
         <div id="config-context-budget-row">
             <div class="config-label">Janela de contexto (tokens)</div>
             <input id="config-context-budget" class="config-input mono" type="number" min="1024" max="200000" step="512" placeholder="8192" spellcheck="false" autocomplete="off">
-            <div id="config-context-budget-hint" class="config-hint">Calibra a poda de contexto e os limites de output. Vazio ou 0 = usa o padrao do provedor. Ajuste para casar com a janela real do modelo (ex: MLX/Qwen suporta ate 32768, mas a RAM limita).</div>
+            <div id="config-context-budget-hint" class="config-hint">Vazio detecta a janela carregada no LM Studio ou Ollama; nos demais, usa o padrao do provedor. Em tarefas longas, as etapas antigas sao resumidas ao chegar perto do limite.</div>
         </div>
         <div>
-            <div class="config-label" id="config-key-label">API Key <span style="color:#333333;font-weight:400;text-transform:none;letter-spacing:0">(opcional)</span></div>
+            <div class="config-label" id="config-key-label">API Key <span style="color:var(--muted);font-weight:400;">(opcional)</span></div>
             <input id="config-key-input" class="config-input mono" type="password" placeholder="sk-..." spellcheck="false" autocomplete="off">
         </div>
         <details class="config-collapsible">
@@ -1860,19 +549,19 @@
                 </button>
             </div>
         </details>
-        <div id="config-jarvis-section" style="border: 1px solid #b0524faa; border-radius: 6px; padding: 10px 12px; background: linear-gradient(180deg, #1a0a0d11 0%, transparent 100%);">
-            <div class="config-label" style="display:flex;align-items:center;justify-content:space-between;color:#b0524f;">
-                <span>🎙 JARVIS — Modo de voz <span style="font-size:9px;background:#b0524f;color:#1a0a0d;padding:2px 6px;border-radius:3px;letter-spacing:0.06em;margin-left:6px;vertical-align:middle;">BETA</span></span>
+        <div id="config-jarvis-section" class="config-section">
+            <div class="config-label" style="display:flex;align-items:center;justify-content:space-between;">
+                <span>🎙 JARVIS — Modo de voz <span class="badge">BETA</span> </span>
                 <label class="switch" style="margin-left:auto">
                     <input type="checkbox" id="config-jarvis-enabled">
                     <span class="slider"></span>
                 </label>
             </div>
-            <div class="config-hint" style="margin-top:6px;margin-bottom:8px;color:#aa7080;">
-                Pressione o microfone no chat e fale — o audio e transcrito localmente via Whisper no LM Studio. O agente pode responder em voz alta. <strong style="color:#ff8e8e;">Feature em BETA</strong> — reporte bugs no GitHub.
+            <div class="config-hint" style="margin-top:6px;margin-bottom:8px;color:var(--muted);">
+                Pressione o microfone no chat e fale — o audio e transcrito localmente via Whisper no LM Studio. O agente pode responder em voz alta. <strong>Feature em BETA</strong> — reporte bugs no GitHub.
             </div>
             <div id="config-jarvis-rows" style="display:none;gap:8px;flex-direction:column;">
-                <div class="editor-feature-row" style="border-color:#3a2030;">
+                <div class="editor-feature-row">
                     <div class="editor-feature-info">
                         <span class="editor-feature-name">Falar respostas em voz alta (TTS)</span>
                         <span class="editor-feature-desc">Le respostas do agente usando voz do sistema. So texto puro, ignora blocos de codigo.</span>
@@ -1883,40 +572,40 @@
                     </label>
                 </div>
                 <div>
-                    <label class="config-label" style="font-size:10px;">Endpoint do Whisper (LM Studio)</label>
+                    <label class="config-label">Endpoint do Whisper (LM Studio)</label>
                     <input id="config-whisper-endpoint" class="config-input mono" type="text" placeholder="http://localhost:1234" spellcheck="false">
                 </div>
                 <div>
-                    <label class="config-label" style="font-size:10px;">Modelo Whisper (id carregado no LM Studio)</label>
+                    <label class="config-label">Modelo Whisper (id carregado no LM Studio)</label>
                     <input id="config-whisper-model" class="config-input mono" type="text" placeholder="whisper-1" spellcheck="false">
                 </div>
                 <div>
-                    <label class="config-label" style="font-size:10px;">Idioma esperado (ISO: pt, en, es… vazio = auto)</label>
+                    <label class="config-label">Idioma esperado (ISO: pt, en, es… vazio = auto)</label>
                     <input id="config-whisper-language" class="config-input mono" type="text" placeholder="pt" spellcheck="false">
                 </div>
                 <div>
-                    <label class="config-label" style="font-size:10px;">Microfone (captura via ffmpeg)</label>
+                    <label class="config-label">Microfone (captura via ffmpeg)</label>
                     <div style="display:flex;gap:6px;align-items:center;">
                         <select id="config-mic-device" class="config-input mono" style="flex:1;">
                             <option value="">Padrão do sistema</option>
                         </select>
                         <button id="config-mic-refresh" class="icon-btn" title="Atualizar lista de microfones" type="button" style="flex:0 0 auto;"><span class="mi">refresh</span></button>
                     </div>
-                    <span class="editor-feature-desc" style="font-size:9px;">Requer ffmpeg (brew install ffmpeg). A captura roda fora do webview.</span>
+                    <span class="editor-feature-desc">Requer ffmpeg (brew install ffmpeg). A captura roda fora do webview.</span>
                 </div>
                 <div>
-                    <label class="config-label" style="font-size:10px;">Voz do JARVIS (fala da timeline e respostas)</label>
+                    <label class="config-label">Voz do JARVIS (fala da timeline e respostas)</label>
                     <div style="display:flex;gap:6px;align-items:center;">
                         <select id="config-tts-voice" class="config-input mono" style="flex:1;">
                             <option value="">Automática (masculina, se houver)</option>
                         </select>
                         <button id="config-tts-test" class="icon-btn" title="Testar voz" type="button" style="flex:0 0 auto;"><span class="mi">volume_up</span></button>
                     </div>
-                    <span class="editor-feature-desc" style="font-size:9px;">Para voz masculina em PT-BR, baixe "Felipe" em Ajustes do Sistema → Acessibilidade → Conteúdo Falado → Vozes do sistema.</span>
+                    <span class="editor-feature-desc">Para voz masculina em PT-BR, baixe "Felipe" em Ajustes do Sistema → Acessibilidade → Conteúdo Falado → Vozes do sistema.</span>
                 </div>
-                <div class="editor-feature-row" style="border-color:#3a2030;">
+                <div class="editor-feature-row">
                     <div class="editor-feature-info">
-                        <span class="editor-feature-name">Escutar palavra de ativação <span id="wake-word-status" style="font-size:9px;color:#888;"></span></span>
+                        <span class="editor-feature-name">Escutar palavra de ativação <span id="wake-word-status" style="font-size:9px;color:var(--muted);"></span></span>
                         <span class="editor-feature-desc">Ouve o microfone continuamente; ao dizer a palavra, grava seu comando e envia após ~5s de pausa. Consome CPU/bateria.</span>
                     </div>
                     <label class="switch">
@@ -1925,11 +614,11 @@
                     </label>
                 </div>
                 <div id="config-wake-word-rows" style="display:none;">
-                    <label class="config-label" style="font-size:10px;">Palavra de ativação</label>
+                    <label class="config-label">Palavra de ativação</label>
                     <input id="config-wake-word" class="config-input mono" type="text" placeholder="eucode" spellcheck="false" value="eucode">
-                    <span class="editor-feature-desc" style="font-size:9px;">Dita antes do comando. Use uma palavra que o Whisper reconheça bem.</span>
+                    <span class="editor-feature-desc">Dita antes do comando. Use uma palavra que o Whisper reconheça bem.</span>
                 </div>
-                <div class="editor-feature-row" style="border-color:#3a2030;">
+                <div class="editor-feature-row">
                     <div class="editor-feature-info">
                         <span class="editor-feature-name">Servidor de voz (para app mobile)</span>
                         <span class="editor-feature-desc">Sobe um servidor HTTP local que aceita comandos do app mobile.</span>
@@ -1941,10 +630,10 @@
                 </div>
                 <div id="config-voice-server-rows" style="display:none;gap:6px;flex-direction:column;">
                     <div>
-                        <label class="config-label" style="font-size:10px;">Porta</label>
+                        <label class="config-label">Porta</label>
                         <input id="config-voice-server-port" class="config-input mono" type="number" min="1024" max="65535" value="9876">
                     </div>
-                    <div class="editor-feature-row" style="border-color:#3a2030;">
+                    <div class="editor-feature-row">
                         <div class="editor-feature-info">
                             <span class="editor-feature-name">Expor na rede local</span>
                             <span class="editor-feature-desc">Ative para o app mobile na mesma WiFi conectar. Sem isso, so localhost.</span>
@@ -1955,7 +644,7 @@
                         </label>
                     </div>
                     <button type="button" id="config-show-pairing" class="cmd-open-file-btn">Mostrar dados de pareamento</button>
-                    <div id="config-pairing-info" style="display:none;background:#1e1e1e;border:1px solid #242424;border-radius:4px;padding:8px 10px;font-size:11px;color:#8a8a8a;">
+                    <div id="config-pairing-info" style="display:none;border:1px solid var(--border);border-radius:5px;padding:8px 10px;font-size:11px;">
                         <div id="config-pairing-content" style="font-family:monospace;line-height:1.6;"></div>
                     </div>
                 </div>
@@ -1985,18 +674,18 @@
                     <label class="config-sublabel">Modelo de embedding</label>
                     <input id="config-rag-embed-model" class="config-input mono" type="text" placeholder="ex: text-embedding-nomic-embed-text-v1.5" spellcheck="false">
                 </div>
-                <div class="config-hint" id="config-rag-hint">Requer Chroma rodando localmente. Endpoint + nome da collection. <a href="https://docs.trychroma.com/getting-started" style="color:#5b7ca8;text-decoration:none">Docs Chroma</a></div>
+                <div class="config-hint" id="config-rag-hint">Requer Chroma rodando localmente. Endpoint + nome da collection. <a href="https://docs.trychroma.com/getting-started" style="color:var(--link);text-decoration:none">Docs Chroma</a></div>
             </div>
         </div>
-        <div style="border: 1px solid #8a94b844; border-radius: 6px; padding: 10px 12px; background: linear-gradient(180deg, #20202011 0%, transparent 100%);">
-            <div class="config-label" style="display:flex;align-items:center;justify-content:space-between;color:#8a94b8;">
+        <div class="config-section">
+            <div class="config-label" style="display:flex;align-items:center;justify-content:space-between;">
                 ◆ HYBRID — IA local + IA paga como suporte
                 <label class="switch" style="margin-left:auto">
                     <input type="checkbox" id="config-hybrid-enabled">
                     <span class="slider"></span>
                 </label>
             </div>
-            <div class="config-hint" style="margin-top:6px;margin-bottom:8px;color:#8a8a8a;">
+            <div class="config-hint" style="margin-top:6px;margin-bottom:8px;color:var(--muted);">
                 A IA local faz o trabalho principal (~70%). A IA paga entra como consultor em momentos criticos: planejamento inicial, verificacao de acoes, recuperacao de erros.
             </div>
             <div id="config-hybrid-rows" style="display:none;gap:6px;flex-direction:column;">
@@ -2010,14 +699,14 @@
                 <div class="config-hint" id="config-hybrid-hint">Padrao: claude-sonnet-4-6</div>
 
                 <div class="hybrid-intensity-row">
-                    <div class="config-label" style="color:#8a94b8;margin-bottom:6px;">Intensidade do suporte</div>
+                    <div class="config-label" >Intensidade do suporte</div>
                     <div class="hybrid-intensity-segmented">
                         <button type="button" class="hybrid-int-btn" data-val="25">25%</button>
                         <button type="button" class="hybrid-int-btn" data-val="50">50%</button>
                         <button type="button" class="hybrid-int-btn" data-val="75">75%</button>
                         <button type="button" class="hybrid-int-btn" data-val="100">100%</button>
                     </div>
-                    <div class="config-hint" id="config-hybrid-intensity-hint" style="margin-top:6px;color:#8a8a8a;">
+                    <div class="config-hint" id="config-hybrid-intensity-hint" style="margin-top:6px;color:var(--muted);">
                         <strong>50%</strong> — Recovery + planejamento de tarefas grandes.
                     </div>
                 </div>
@@ -2027,6 +716,112 @@
             <span id="config-feedback"></span>
             <button class="config-cancel-btn" id="config-cancel-btn">Cancelar</button>
             <button class="config-save-btn" id="config-save-btn">Salvar</button>
+        </div>
+    </div>
+
+    <div id="skills-panel" aria-label="Skills">
+        <div class="mcp-top">
+            <div class="mcp-top-row">
+                <span>Skills</span>
+                <button class="icon-btn" id="skills-refresh" title="Procurar de novo" aria-label="Procurar de novo"><svg class="ico" viewBox="0 0 16 16"><path d="M13 8a5 5 0 1 1-1.5-3.6M13 2.5v3h-3"/></svg></button>
+                <button class="icon-btn" id="skills-close" title="Voltar para a conversa" aria-label="Voltar para a conversa"><svg class="ico" viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8"/></svg></button>
+            </div>
+            <div class="mcp-tabs">
+                <button class="mcp-tab active" data-tab="list">Disponiveis</button>
+                <button class="mcp-tab" data-tab="create">Criar</button>
+            </div>
+        </div>
+        <div class="mcp-error" id="skills-error" role="alert" hidden></div>
+        <div class="mcp-view active" data-view="list">
+            <input id="skills-query" class="config-input" type="text" placeholder="Filtrar por nome, descricao ou agente" aria-label="Filtrar skills" spellcheck="false" autocomplete="off">
+            <div id="skills-list" style="display:contents"></div>
+        </div>
+        <div class="mcp-view" data-view="create">
+            <form class="mcp-form" id="skills-form">
+                <div>
+                    <label class="config-label" for="skill-name">Nome</label>
+                    <input id="skill-name" class="config-input" type="text" placeholder="revisar-sql" spellcheck="false" autocomplete="off">
+                </div>
+                <div>
+                    <label class="config-label" for="skill-desc">Quando usar</label>
+                    <textarea id="skill-desc" class="config-input" rows="2" placeholder="Revisa consultas SQL. Use ao criar ou alterar uma query."></textarea>
+                    <div class="config-hint">O agente decide por este texto se a skill serve para o pedido.</div>
+                </div>
+                <div>
+                    <label class="config-label" for="skill-content">Instrucoes</label>
+                    <textarea id="skill-content" class="config-input mono" rows="10" placeholder="1. Confira os indices usados&#10;2. ..." spellcheck="false"></textarea>
+                </div>
+                <div id="skill-scope"></div>
+                <button type="submit" class="btn primary">Criar skill</button>
+                <div class="mcp-note">Ou peca no chat: "crie uma skill para...". O agente escreve e voce aprova.</div>
+            </form>
+        </div>
+    </div>
+
+    <div id="mcp-panel" aria-label="Servidores MCP">
+        <div class="mcp-top">
+            <div class="mcp-top-row">
+                <span>Servidores MCP</span>
+                <button class="icon-btn" id="mcp-restart" title="Reconectar todos" aria-label="Reconectar todos"><svg class="ico" viewBox="0 0 16 16"><path d="M13 8a5 5 0 1 1-1.5-3.6M13 2.5v3h-3"/></svg></button>
+                <button class="icon-btn" id="mcp-log" title="Ver log" aria-label="Ver log"><svg class="ico" viewBox="0 0 16 16"><path d="M3 4h10M3 8h10M3 12h6"/></svg></button>
+                <button class="icon-btn" id="mcp-close" title="Voltar para a conversa" aria-label="Voltar para a conversa"><svg class="ico" viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8"/></svg></button>
+            </div>
+            <div class="mcp-tabs">
+                <button class="mcp-tab active" data-tab="installed">Instalados</button>
+                <button class="mcp-tab" data-tab="add">Adicionar</button>
+                <button class="mcp-tab" data-tab="store">Loja</button>
+            </div>
+        </div>
+        <div class="mcp-error" id="mcp-error" role="alert" hidden></div>
+
+        <div class="mcp-view active" data-view="installed"><div id="mcp-list" style="display:contents"></div></div>
+
+        <div class="mcp-view" data-view="add">
+            <div class="modes-segmented" id="mcp-kind" style="margin:0">
+                <button class="modes-seg-btn active" data-kind="stdio">Local</button>
+                <button class="modes-seg-btn" data-kind="http">HTTP</button>
+                <button class="modes-seg-btn" data-kind="json">Colar JSON</button>
+            </div>
+            <form class="mcp-form" id="mcp-form">
+                <div class="mcp-field" data-for="stdio http">
+                    <label class="config-label" for="mcp-name">Nome</label>
+                    <input id="mcp-name" class="config-input" type="text" placeholder="meu-servidor" spellcheck="false" autocomplete="off">
+                </div>
+                <div class="mcp-field" data-for="stdio">
+                    <label class="config-label" for="mcp-command">Comando</label>
+                    <input id="mcp-command" class="config-input mono" type="text" placeholder="node C:\projetos\meu-mcp\index.js" spellcheck="false" autocomplete="off">
+                    <div class="config-hint">Programa e argumentos, como no terminal. Use aspas em caminhos com espaco.</div>
+                </div>
+                <div class="mcp-field" data-for="stdio">
+                    <label class="config-label" for="mcp-env">Variaveis de ambiente (opcional)</label>
+                    <textarea id="mcp-env" class="config-input mono" rows="3" placeholder="API_KEY=valor" spellcheck="false"></textarea>
+                    <div class="config-hint">Uma por linha. Chaves e tokens vao para o cofre do VS Code, nao para o arquivo.</div>
+                </div>
+                <div class="mcp-field" data-for="http">
+                    <label class="config-label" for="mcp-url">URL</label>
+                    <input id="mcp-url" class="config-input mono" type="text" placeholder="http://127.0.0.1:8765/mcp" spellcheck="false" autocomplete="off">
+                </div>
+                <div class="mcp-field" data-for="http">
+                    <label class="config-label" for="mcp-headers">Cabecalhos (opcional)</label>
+                    <textarea id="mcp-headers" class="config-input mono" rows="3" placeholder="Authorization: Bearer valor" spellcheck="false"></textarea>
+                    <div class="config-hint">Um por linha. Chaves e tokens vao para o cofre do VS Code, nao para o arquivo.</div>
+                </div>
+                <div class="mcp-field" data-for="json">
+                    <label class="config-label" for="mcp-json">Configuracao em JSON</label>
+                    <textarea id="mcp-json" class="config-input mono" rows="10" placeholder='{ "mcpServers": { "nome": { "command": "npx", "args": ["-y", "pacote"] } } }' spellcheck="false"></textarea>
+                    <div class="config-hint">Aceita o trecho que aparece no README do servidor.</div>
+                </div>
+                <div id="mcp-add-scope"></div>
+                <div class="mcp-actions"><button type="submit" class="btn primary">Adicionar servidor</button></div>
+            </form>
+        </div>
+
+        <div class="mcp-view" data-view="store">
+            <form class="mcp-search" id="mcp-search">
+                <input id="mcp-query" class="config-input" type="search" placeholder="Buscar servidores" aria-label="Buscar servidores" autocomplete="off">
+                <button type="submit" class="btn primary" title="Pesquisa no registro oficial do MCP, pela internet">Buscar</button>
+            </form>
+            <div id="mcp-store" style="display:contents"></div>
         </div>
     </div>
 
@@ -2040,33 +835,65 @@
         </div>
     </div>
 
-    <div id="image-preview">
-        <img id="image-preview-img" src="" alt="preview">
-        <span id="image-preview-name"></span>
-        <button id="image-remove" title="Remover"><span class="mi" style="font-size:16px">close</span></button>
-    </div>
-
-    <div id="save-cmd-banner" style="display:none;">
-        <span class="mi" style="font-size:14px;color:#ffb84a">bookmark_add</span>
-        <span>Prompt longo — salvar como comando para reutilizar?</span>
-        <button id="save-cmd-yes" class="save-cmd-btn-yes">Salvar</button>
-        <button id="save-cmd-no" class="save-cmd-btn-no">Agora nao</button>
-    </div>
-    <div id="cmd-autocomplete" style="display:none;"></div>
-    <div id="context-bar"></div>
-    <div id="input-area">
-        <button id="config-btn" class="icon-btn" title="Configuracoes"><span class="mi">settings</span></button>
-        <button id="image-btn" class="icon-btn" title="Anexar imagem"><span class="mi">add_photo_alternate</span></button>
-        <button id="mic-btn" class="icon-btn" title="Modo JARVIS — BETA (push-to-talk)" style="display:none"><span class="mi">mic</span></button>
-        <textarea id="user-input" rows="1" placeholder="Pergunte algo ou descreva uma tarefa... ( / para comandos)"></textarea>
-        <button id="stop-btn"><span class="mi" style="font-size:16px">stop_circle</span>Stop</button>
-        <button id="send-btn"><span class="mi" style="font-size:16px">send</span>Enviar</button>
+    <div id="composer">
+        <div id="save-cmd-banner" style="display:none;">
+            <span class="mi" style="font-size:14px;color:var(--warn)">bookmark_add</span>
+            <span>Prompt longo — salvar como comando para reutilizar?</span>
+            <button id="save-cmd-yes" class="save-cmd-btn-yes">Salvar</button>
+            <button id="save-cmd-no" class="save-cmd-btn-no">Agora nao</button>
+        </div>
+        <div id="input-area">
+            <div id="cmd-autocomplete" style="display:none;"></div>
+            <div id="modes-dropdown" class="modes-dropdown">
+                <div class="modes-section-label">Tipo de interacao</div>
+                <div class="modes-segmented">
+                    <button id="mode-dev" class="modes-seg-btn active" data-mode="dev">DEV</button>
+                    <button id="mode-chat" class="modes-seg-btn" data-mode="chat">CHAT</button>
+                </div>
+                <div class="modes-section-label">Modos do agente</div>
+                <label class="modes-toggle-row">
+                    <div class="modes-toggle-info">
+                        <span class="modes-toggle-name"><span class="mi" style="font-size:13px;color:var(--ok)">bolt</span>Auto</span>
+                        <span class="modes-toggle-desc">Escreve, testa e corrige sem pedir aprovacao</span>
+                    </div>
+                    <label class="switch"><input type="checkbox" id="mode-auto"><span class="slider"></span></label>
+                </label>
+                <label class="modes-toggle-row">
+                    <div class="modes-toggle-info">
+                        <span class="modes-toggle-name"><span class="mi" style="font-size:13px;color:var(--muted)">diamond</span>Hybrid</span>
+                        <span class="modes-toggle-desc">IA paga como suporte estrategico ao local</span>
+                    </div>
+                    <label class="switch"><input type="checkbox" id="mode-hybrid"><span class="slider"></span></label>
+                </label>
+                <div id="modes-chat-notice" class="modes-chat-notice" style="display:none;">
+                    Modo CHAT: o agente conversa livremente sem acessar arquivos ou comandos. Auto e Hybrid ficam desabilitados.
+                </div>
+            </div>
+            <div id="image-preview">
+                <img id="image-preview-img" src="" alt="preview">
+                <span id="image-preview-name"></span>
+                <button id="image-remove" title="Remover"><span class="mi" style="font-size:16px">close</span></button>
+            </div>
+            <textarea id="user-input" rows="1" placeholder="Pergunte algo ou descreva uma tarefa..." aria-label="Mensagem"></textarea>
+            <div class="composer-bar">
+                <button id="image-btn" class="icon-btn" title="Anexar imagem" aria-label="Anexar imagem"><svg class="ico" viewBox="0 0 16 16"><path d="M8 3v10M3 8h10"/></svg></button>
+                <button id="slash-btn" class="icon-btn" title="Comandos (/)" aria-label="Comandos"><svg class="ico" viewBox="0 0 16 16"><path d="M2.5 2.5h11v11h-11zM9.5 5l-3 6"/></svg></button>
+                <button id="modes-btn" class="composer-chip" title="Modos do agente"><span id="modes-summary" class="modes-summary"></span></button>
+                <button id="model-btn" class="composer-chip" title="Modelo e configuracoes"><span id="model-name"></span></button>
+                <span id="token-counter" class="composer-chip" title="Tokens usados nesta sessao">0 tokens</span>
+                <div id="context-bar"></div>
+                <span class="composer-spacer"></span>
+                <button id="mic-btn" class="icon-btn" title="Modo JARVIS — BETA (push-to-talk)" style="display:none"><svg class="ico" viewBox="0 0 16 16"><path d="M8 2a2 2 0 0 0-2 2v4a2 2 0 0 0 4 0V4a2 2 0 0 0-2-2M4 7.5a4 4 0 0 0 8 0M8 11.5V14"/></svg></button>
+                <button id="stop-btn" title="Parar" aria-label="Parar"><svg class="ico" viewBox="0 0 16 16"><rect x="4.5" y="4.5" width="7" height="7" rx="1" fill="currentColor"/></svg></button>
+                <button id="send-btn" title="Enviar" aria-label="Enviar"><svg class="ico" viewBox="0 0 16 16"><path d="M8 13V3.5M4 7.5l4-4 4 4"/></svg></button>
+            </div>
+        </div>
     </div>
 
     <div id="new-cmd-modal" style="display:none;">
         <div class="new-cmd-modal-content">
             <div class="new-cmd-modal-header">
-                <span class="mi" style="font-size:18px;color:#5b7ca8">bookmark_add</span>
+                <span class="mi" style="font-size:18px;color:var(--link)">bookmark_add</span>
                 <span>Novo comando personalizavel</span>
                 <button id="new-cmd-close" class="new-cmd-close"><span class="mi" style="font-size:16px">close</span></button>
             </div>
@@ -2323,7 +1150,7 @@
                 el = document.createElement('div');
                 el.id = 'voice-approval-banner';
                 el.style.cssText = 'position:fixed;left:50%;transform:translateX(-50%);bottom:70px;'
-                    + 'background:#333333;color:#dbeafe;border:1px solid #2d4a6a;padding:8px 14px;'
+                    + 'background:var(--popup);color:var(--fg);border:1px solid var(--border);padding:8px 14px;'
                     + 'border-radius:8px;font-size:12px;z-index:9999;box-shadow:0 4px 16px rgba(0,0,0,.4);'
                     + 'white-space:nowrap;';
                 document.body.appendChild(el);
@@ -2686,22 +1513,61 @@
                 return;
             }
             contextBar.classList.add('has-files');
-            files.forEach(f => {
+            const expanded = contextBar.classList.contains('expanded') && files.length > 1;
+            const rest = files.length - 1;
+            (expanded ? files : files.slice(0, 1)).forEach(f => {
                 const chip = document.createElement('span');
                 chip.className = 'context-file';
-                chip.innerHTML = `<span class="mi">description</span>${f.name}`;
+                chip.appendChild(el('span', '', f.name));
                 chip.title = f.path;
                 contextBar.appendChild(chip);
             });
+            if (rest > 0) {
+                const more = el('button', 'context-file', expanded ? 'menos' : '+' + rest);
+                more.title = expanded ? 'Mostrar menos' : 'Arquivos abertos enviados como contexto:\n' + files.map(f => f.path).join('\n');
+                more.addEventListener('click', () => { contextBar.classList.toggle('expanded'); updateContextBar(files); });
+                contextBar.appendChild(more);
+            }
         }
+
+        // Titulo do cabecalho: a primeira mensagem da conversa.
+        const DEFAULT_TITLE = 'Eucode IA';
+        const chatTitle = document.getElementById('chat-title');
+        function setChatTitle(text) {
+            const line = text.trim().split('\n')[0];
+            chatTitle.textContent = line.slice(0, 80);
+            chatTitle.title = line;
+        }
+
+        function updateModelName() {
+            const provider = { lmstudio: 'LM Studio', mlx: 'Apple MLX', anthropic: 'Claude', ollama: 'OpenAI-compativel' }[savedSettings.provider] || savedSettings.provider;
+            const model = (savedSettings.model || '').split('/').pop();
+            document.getElementById('model-name').textContent = model || provider;
+            document.getElementById('model-btn').title = 'Modelo: ' + provider + (savedSettings.model ? ' · ' + savedSettings.model : '');
+        }
+        updateModelName();
+        document.getElementById('model-btn').addEventListener('click', () => configBtn.click());
+        document.getElementById('slash-btn').addEventListener('click', () => {
+            const box = document.getElementById('user-input');
+            if (!box.value) { box.value = '/'; }
+            box.focus();
+            box.dispatchEvent(new Event('input'));
+        });
+
+        // O realce de codigo acompanha o tema, inclusive quando ele muda com o chat aberto.
+        function syncCodeTheme() {
+            const light = document.body.classList.contains('vscode-light') || document.body.classList.contains('vscode-high-contrast-light');
+            document.getElementById('hljs-dark').disabled = light;
+            document.getElementById('hljs-light').disabled = !light;
+        }
+        syncCodeTheme();
+        new MutationObserver(syncCodeTheme).observe(document.body, { attributes: true, attributeFilter: ['class'] });
 
         function setAgentRunning(running) {
             agentRunning = running;
             stopBtn.style.visibility = running ? 'visible' : 'hidden';
             stopBtn.style.pointerEvents = running ? 'auto' : 'none';
-            sendBtn.innerHTML = running
-                ? '<span class="mi" style="font-size:16px">send</span>Injetar'
-                : '<span class="mi" style="font-size:16px">send</span>Enviar';
+            sendBtn.title = running ? 'Enviar para a tarefa em andamento' : 'Enviar';
         }
 
         // ── Modes dropdown (DEV/CHAT + AUTO toggle + HYBRID toggle) ──
@@ -2741,14 +1607,14 @@
             hybridRow.classList.toggle('disabled', chatMode || hybridMasterDisabled);
             modesChatNotice.style.display = chatMode ? 'block' : 'none';
 
-            // Header summary chip (compact indicator next to "Modos" label)
+            // Resumo no botao de modos da caixa de mensagem
             const parts = [];
             if (chatMode) { parts.push('CHAT'); }
             else {
-                if (autoMode) { parts.push('AUTO'); }
-                if (hybridMode) { parts.push('HYBRID'); }
+                if (autoMode) { parts.push('Auto'); }
+                if (hybridMode) { parts.push('Hybrid'); }
             }
-            modesSummary.textContent = parts.length ? ' · ' + parts.join(' · ') : '';
+            modesSummary.textContent = chatMode ? 'Chat' : ['Dev', ...parts].join(' · ');
             modesSummary.classList.toggle('has-active', !chatMode && parts.length > 0);
             modesSummary.classList.toggle('chat', chatMode);
         }
@@ -2817,10 +1683,14 @@
         updateModesUI();
 
         // ── Sessions panel ──
-        sessionsBtn.addEventListener('click', () => sessionsPanel.classList.toggle('open'));
+        sessionsBtn.addEventListener('click', (e) => { e.stopPropagation(); sessionsPanel.classList.toggle('open'); });
+        document.addEventListener('click', (e) => { if (!sessionsPanel.contains(e.target)) { sessionsPanel.classList.remove('open'); } });
 
         newSessionBtn.addEventListener('click', () => {
             sessionsPanel.classList.remove('open');
+            configPanel.classList.remove('open');
+            mcpPanel.classList.remove('open');
+            skillsPanel.classList.remove('open');
             vscode.postMessage({ command: 'new_session' });
         });
 
@@ -2834,7 +1704,7 @@
             sessionsList.innerHTML = '';
             if (!sessions || sessions.length === 0) {
                 const empty = document.createElement('div');
-                empty.style.cssText = 'padding:12px 14px;color:#767676;font-size:11px;';
+                empty.className = 'sessions-empty';
                 empty.textContent = 'Nenhuma sessao salva.';
                 sessionsList.appendChild(empty);
                 return;
@@ -2871,6 +1741,9 @@
                 item.appendChild(del);
                 item.addEventListener('click', () => {
                     sessionsPanel.classList.remove('open');
+                    configPanel.classList.remove('open');
+                    mcpPanel.classList.remove('open');
+                    skillsPanel.classList.remove('open');
                     currentSessionId = s.id;
                     vscode.postMessage({ command: 'load_session', id: s.id });
                 });
@@ -2909,8 +1782,8 @@
             configRagEndpoint.placeholder = isQdrant ? 'http://localhost:6333' : 'http://localhost:8000';
             configRagEndpointLabel.textContent = isQdrant ? 'Endpoint do Qdrant' : 'Endpoint do Chroma';
             configRagHint.innerHTML = isQdrant
-                ? '<span style="font-size:9px;background:#b0524f;color:#1a0a0d;padding:1px 5px;border-radius:3px;letter-spacing:0.06em;margin-right:6px;">BETA</span>Requer Qdrant rodando localmente. O Qdrant nao embeda texto: informe um host /v1/embeddings (ex: LM Studio) e o modelo de embedding usado para indexar. <a href="https://qdrant.tech/documentation/" style="color:#5b7ca8;text-decoration:none">Docs Qdrant</a>'
-                : 'Requer Chroma rodando localmente. Endpoint + nome da collection. <a href="https://docs.trychroma.com/getting-started" style="color:#5b7ca8;text-decoration:none">Docs Chroma</a>';
+                ? '<span class="badge">BETA</span> Requer Qdrant rodando localmente. O Qdrant nao embeda texto: informe um host /v1/embeddings (ex: LM Studio) e o modelo de embedding usado para indexar. <a href="https://qdrant.tech/documentation/" style="color:var(--link);text-decoration:none">Docs Qdrant</a>'
+                : 'Requer Chroma rodando localmente. Endpoint + nome da collection. <a href="https://docs.trychroma.com/getting-started" style="color:var(--link);text-decoration:none">Docs Chroma</a>';
         }
         configRagProvider.addEventListener('change', applyRagProviderUI);
 
@@ -3144,12 +2017,12 @@
                 configContextBudget.placeholder = String(ctxDefault);
                 if (configContextBudgetHint) {
                     configContextBudgetHint.textContent =
-                        `Calibra a poda de contexto e os limites de output. Vazio = usa o padrao deste provedor (${ctxDefault}). Ajuste para casar com a janela real do modelo carregado.`;
+                        `Vazio detecta a janela carregada no LM Studio ou Ollama; se nao der, usa ${ctxDefault}. Em tarefas longas, as etapas antigas sao resumidas ao chegar perto do limite.`;
                 }
             }
             configKeyLabel.innerHTML = isAnthropic
                 ? 'API Key'
-                : 'API Key <span style="color:#333333;font-weight:400;text-transform:none;letter-spacing:0">(opcional)</span>';
+                : 'API Key <span style="color:var(--muted);font-weight:400;">(opcional)</span>';
             // Se ja ha chave salva, preserva os pontinhos; senao mostra o hint.
             configKeyInput.placeholder = savedSettings.apiKey ? MASKED_KEY : (isAnthropic ? 'sk-ant-...' : 'sk-...');
             configModelHint.textContent = isAnthropic
@@ -3177,6 +2050,8 @@
         configProvider.addEventListener('change', () => updateConfigUI(configProvider.value));
 
         configBtn.addEventListener('click', () => {
+            mcpPanel.classList.remove('open');
+            skillsPanel.classList.remove('open');
             const isOpen = configPanel.classList.toggle('open');
             if (isOpen) {
                 configProvider.value = savedSettings.provider;
@@ -3353,6 +2228,7 @@
 
         // ── Messages ──
         function appendMessage(text, role, isLoading = false, imageDataUrl = null, mode = null) {
+            if (role === 'user' && text && chatTitle.textContent === DEFAULT_TITLE) { setChatTitle(text); }
             const row = document.createElement('div');
             row.className = `message-row ${role}` + (mode === 'chat' ? ' is-chat' : '');
 
@@ -3411,7 +2287,9 @@
                     timeline.className = 'agent-timeline';
                     timeline.id = 'agent-timeline';
                     bubble.appendChild(timeline);
+                    bubble.appendChild(createActivity(timeline));
                     addTimelineItem('Analisando sua solicitacao...', timeline);
+                    setActivity('Analisando sua solicitacao...', timeline);
                 }
             } else if (role === 'agent') {
                 const md = document.createElement('div');
@@ -3574,7 +2452,7 @@
 
             if (container.children.length === 0) {
                 const empty = document.createElement('div');
-                empty.style.cssText = 'padding:10px 14px;color:#6a9955;font-size:11px;font-family:monospace';
+                empty.className = 'diff-empty';
                 empty.textContent = '(sem alteracoes)';
                 container.appendChild(empty);
             }
@@ -3594,12 +2472,12 @@
         // Renders or updates the live todo checklist inside the current loading bubble
         let currentTodoCard = null;
 
-        function renderTodoList(todos) {
+        function renderTodoList(todos, intro) {
             if (!todos || todos.length === 0) { return; }
 
             // Reuse existing card if present (update in place)
             if (currentTodoCard && chatContainer.contains(currentTodoCard)) {
-                updateTodoCard(currentTodoCard, todos);
+                updateTodoCard(currentTodoCard, todos, intro);
                 return;
             }
 
@@ -3609,19 +2487,23 @@
 
             const card = document.createElement('div');
             card.className = 'todo-card';
-            updateTodoCard(card, todos);
+            updateTodoCard(card, todos, intro);
 
-            loadingBubble.appendChild(card);
+            loadingBubble.insertBefore(card, loadingBubble.querySelector('.activity'));
             currentTodoCard = card;
             chatContainer.scrollTop = chatContainer.scrollHeight;
         }
 
-        function updateTodoCard(card, todos) {
+        function updateTodoCard(card, todos, intro) {
+            // A frase de abertura vem so na primeira lista; as seguintes a mantem.
+            const title = intro || card.querySelector('.todo-header')?.textContent;
             card.innerHTML = '';
-            const header = document.createElement('div');
-            header.className = 'todo-header';
-            header.innerHTML = '<span class="mi" style="font-size:12px">checklist</span>Tasks';
-            card.appendChild(header);
+            if (title) {
+                const header = document.createElement('div');
+                header.className = 'todo-header';
+                header.textContent = title;
+                card.appendChild(header);
+            }
 
             const list = document.createElement('div');
             list.className = 'todo-list';
@@ -3637,7 +2519,7 @@
                     spinner.className = 'todo-spinner';
                     icon.appendChild(spinner);
                 } else if (todo.status === 'completed') {
-                    icon.innerHTML = '<span class="mi" style="font-size:10px;color:#fff">check</span>';
+                    icon.innerHTML = '<span class="mi" style="font-size:10px">check</span>';
                 }
 
                 const text = document.createElement('span');
@@ -3652,7 +2534,7 @@
             card.appendChild(list);
         }
 
-        function appendConfirmCommandCard(id, command, cwd) {
+        function appendConfirmCommandCard(id, command, cwd, mcpServer, access) {
             const row = document.createElement('div');
             row.className = 'message-row agent';
             row.dataset.confirmId = id;
@@ -3685,34 +2567,46 @@
             icon.innerHTML = '<span class="mi" style="font-size:12px">terminal</span>';
             const title = document.createElement('div');
             title.className = 'confirm-card-title';
-            title.textContent = 'Executar comando';
+            title.textContent = access ? `Permitir ${access.action} fora do projeto?` : mcpServer ? 'Usar ferramenta MCP' : 'Executar comando';
             header.appendChild(icon);
             header.appendChild(title);
 
             const body = document.createElement('div');
-            body.style.cssText = 'padding:10px 14px;font-family:var(--vscode-editor-font-family,monospace);font-size:12px;background:var(--vscode-editor-background,#1e1e1e);color:var(--vscode-editor-foreground,#d4d4d4);border-radius:4px;margin:10px 14px;word-break:break-all;';
+            body.className = 'confirm-command';
             body.textContent = command;
 
             const cwdNote = document.createElement('div');
-            cwdNote.style.cssText = 'padding:0 14px 8px;font-size:11px;color:var(--vscode-descriptionForeground,#aaa);';
-            cwdNote.textContent = `em: ${cwd}`;
+            cwdNote.className = 'confirm-note';
+            cwdNote.textContent = access
+                ? (access.folder ? `A liberacao de pasta vale nesta conversa para ${access.folder}. Alteracoes em arquivos continuam pedindo aprovacao.` : 'Este arquivo pode conter senhas ou chaves de acesso.')
+                : mcpServer ? `servidor: ${mcpServer}` : `em: ${cwd}`;
 
             const actions = document.createElement('div');
             actions.className = 'confirm-actions';
-            actions.style.cssText = 'display:flex;gap:6px;flex-wrap:wrap;padding:10px 14px;';
 
             const blockBtn = document.createElement('button');
             blockBtn.className = 'confirm-reject-btn';
             blockBtn.innerHTML = '<span class="mi" style="font-size:14px">block</span>Bloquear';
 
             const onceBtn = document.createElement('button');
-            onceBtn.className = 'confirm-accept-btn';
-            onceBtn.style.background = 'var(--vscode-button-secondaryBackground,#3a3a3a)';
+            onceBtn.className = 'confirm-accept-btn secondary';
             onceBtn.innerHTML = '<span class="mi" style="font-size:14px">play_arrow</span>Permitir uma vez';
 
             const sessionBtn = document.createElement('button');
             sessionBtn.className = 'confirm-accept-btn';
             sessionBtn.innerHTML = '<span class="mi" style="font-size:14px">done_all</span>Permitir na sessao';
+
+            let computerBtn = null;
+            if (access) {
+                icon.innerHTML = '<span class="mi" style="font-size:12px">folder_open</span>';
+                sessionBtn.lastChild.textContent = access.folder ? 'Permitir esta pasta' : 'Permitir na sessao';
+                if (access.folder) {
+                    computerBtn = document.createElement('button');
+                    computerBtn.className = 'confirm-accept-btn secondary';
+                    computerBtn.innerHTML = '<span class="mi" style="font-size:14px">computer</span>Todo o computador';
+                    computerBtn.addEventListener('click', () => decide('computer'));
+                }
+            }
 
             function decide(decision) {
                 vscode.postMessage({ command: 'confirm_command_response', id, decision });
@@ -3727,6 +2621,7 @@
             actions.appendChild(blockBtn);
             actions.appendChild(onceBtn);
             actions.appendChild(sessionBtn);
+            if (computerBtn) { actions.appendChild(computerBtn); }
 
             card.appendChild(header);
             card.appendChild(body);
@@ -3823,11 +2718,438 @@
             chatContainer.scrollTop = chatContainer.scrollHeight;
         }
 
+        // ── Servidores MCP ──
+        // Nomes, descricoes e erros vem de fora (registro, servidores): sempre
+        // textContent, nunca innerHTML.
+        const mcpPanel = document.getElementById('mcp-panel');
+        const mcpErrorBox = document.getElementById('mcp-error');
+        const mcpForm = document.getElementById('mcp-form');
+        const mcpQuery = document.getElementById('mcp-query');
+        const mcpStore = document.getElementById('mcp-store');
+        let mcpState = { servers: [], errors: [], featured: [], hasWorkspace: false };
+        let mcpKind = 'stdio';
+        let mcpSearch = null; // { query, entries, nextCursor, error, loading }
+        let mcpSearchSeq = 0;
+
+        function el(tag, className, text) {
+            const node = document.createElement(tag);
+            if (className) { node.className = className; }
+            if (text !== undefined) { node.textContent = text; }
+            return node;
+        }
+
+        function mcpShowError(text) {
+            mcpErrorBox.textContent = text || '';
+            mcpErrorBox.hidden = !text;
+            if (text) { mcpErrorBox.scrollIntoView({ block: 'nearest' }); }
+        }
+
+        function mcpBusy(busy) {
+            mcpPanel.querySelectorAll('button[type="submit"]').forEach(b => { b.disabled = busy; });
+        }
+
+        function mcpTab(tab) {
+            mcpPanel.querySelectorAll('.mcp-tab').forEach(b => b.classList.toggle('active', b.dataset.tab === tab));
+            mcpPanel.querySelectorAll('.mcp-view').forEach(v => v.classList.toggle('active', v.dataset.view === tab));
+            mcpShowError('');
+            if (tab === 'store') { renderMcpStore(); }
+            mcpPanel.scrollTop = 0;
+        }
+
+        function openMcp() {
+            configPanel.classList.remove('open');
+            sessionsPanel.classList.remove('open');
+            skillsPanel.classList.remove('open');
+            mcpPanel.classList.add('open');
+            vscode.postMessage({ command: 'mcp_open' });
+        }
+
+        document.getElementById('mcp-btn').addEventListener('click', () => {
+            if (mcpPanel.classList.contains('open')) { mcpPanel.classList.remove('open'); } else { openMcp(); }
+        });
+        document.getElementById('mcp-close').addEventListener('click', () => mcpPanel.classList.remove('open'));
+        document.getElementById('mcp-restart').addEventListener('click', () => vscode.postMessage({ command: 'mcp_restart' }));
+        document.getElementById('mcp-log').addEventListener('click', () => vscode.postMessage({ command: 'mcp_log' }));
+        mcpPanel.querySelectorAll('.mcp-tab').forEach(b => b.addEventListener('click', () => mcpTab(b.dataset.tab)));
+
+        const MCP_STATE_LABEL = { connecting: 'Conectando…', error: 'Falhou', blocked: 'Bloqueado: servidor do projeto nao aprovado', disabled: 'Desativado' };
+
+        function renderMcpList() {
+            const list = document.getElementById('mcp-list');
+            list.replaceChildren();
+            mcpState.errors.forEach(e => list.appendChild(el('div', 'mcp-note err', e)));
+            if (mcpState.servers.length === 0) {
+                const empty = el('div', 'mcp-empty', 'Nenhum servidor MCP configurado.');
+                const go = el('button', 'btn primary', 'Abrir a Loja');
+                go.addEventListener('click', () => mcpTab('store'));
+                empty.appendChild(go);
+                list.appendChild(empty);
+            }
+            mcpState.servers.forEach(s => {
+                const card = el('div', 'mcp-card');
+                const head = el('div', 'mcp-card-head');
+                head.appendChild(el('span', 'mcp-dot ' + s.state));
+                head.appendChild(el('span', 'mcp-card-name', s.name));
+                if (s.scope === 'workspace') { head.appendChild(el('span', 'badge', 'projeto')); }
+                head.appendChild(el('span', 'grow'));
+
+                const remove = el('button', 'session-delete');
+                remove.title = 'Remover';
+                remove.setAttribute('aria-label', 'Remover ' + s.name);
+                remove.innerHTML = '<svg class="ico" viewBox="0 0 16 16"><path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.5 8.5h6l.5-8.5"/></svg>';
+                remove.addEventListener('click', () => vscode.postMessage({ command: 'mcp_remove', scope: s.scope, name: s.name }));
+                head.appendChild(remove);
+
+                const sw = el('label', 'switch');
+                const box = document.createElement('input');
+                box.type = 'checkbox';
+                box.checked = s.state !== 'disabled';
+                box.setAttribute('aria-label', 'Ativar ' + s.name);
+                box.addEventListener('change', () => vscode.postMessage({ command: 'mcp_toggle', scope: s.scope, name: s.name, disabled: !box.checked }));
+                sw.appendChild(box);
+                sw.appendChild(el('span', 'slider'));
+                head.appendChild(sw);
+                card.appendChild(head);
+
+                card.appendChild(el('div', 'mcp-target', s.target));
+                card.appendChild(el('div', 'mcp-note', s.state === 'ready'
+                    ? s.toolCount + (s.toolCount === 1 ? ' ferramenta' : ' ferramentas')
+                    : MCP_STATE_LABEL[s.state] || s.state));
+                if (s.error) { card.appendChild(el('div', 'mcp-note err', s.error)); }
+                list.appendChild(card);
+            });
+
+            const files = el('div', 'mcp-actions');
+            const addFile = (scope, label) => {
+                const b = el('button', 'btn small', label);
+                b.addEventListener('click', () => vscode.postMessage({ command: 'mcp_open_config', scope }));
+                files.appendChild(b);
+            };
+            addFile('global', 'Abrir mcp.json');
+            if (mcpState.hasWorkspace) { addFile('workspace', 'Abrir mcp.json do projeto'); }
+            list.appendChild(files);
+        }
+
+        // Escolha de onde salvar; so aparece quando ha uma pasta aberta.
+        function mcpScopeField() { return scopeField(mcpState.hasWorkspace); }
+        function scopeField(hasWorkspace) {
+            const wrap = el('div');
+            if (!hasWorkspace) { return { node: wrap, value: () => 'global' }; }
+            wrap.appendChild(el('div', 'config-label', 'Disponivel em'));
+            const select = el('select', 'config-select');
+            [['global', 'Todos os projetos'], ['workspace', 'So neste projeto']].forEach(([value, label]) => {
+                const o = el('option', '', label);
+                o.value = value;
+                select.appendChild(o);
+            });
+            select.setAttribute('aria-label', 'Disponivel em');
+            wrap.appendChild(select);
+            return { node: wrap, value: () => select.value };
+        }
+
+        let mcpAddScope = null;
+        function renderMcpAdd() {
+            if (!mcpAddScope || mcpAddScope.hasWorkspace !== mcpState.hasWorkspace) {
+                mcpAddScope = { ...mcpScopeField(), hasWorkspace: mcpState.hasWorkspace };
+                document.getElementById('mcp-add-scope').replaceChildren(mcpAddScope.node);
+            }
+            mcpForm.querySelectorAll('.mcp-field').forEach(f => { f.hidden = !f.dataset.for.split(' ').includes(mcpKind); });
+            document.querySelectorAll('#mcp-kind button').forEach(b => b.classList.toggle('active', b.dataset.kind === mcpKind));
+        }
+        document.querySelectorAll('#mcp-kind button').forEach(b => b.addEventListener('click', () => { mcpKind = b.dataset.kind; mcpShowError(''); renderMcpAdd(); }));
+        mcpForm.addEventListener('submit', (e) => {
+            e.preventDefault();
+            const v = (id) => document.getElementById(id).value;
+            mcpShowError('');
+            mcpBusy(true);
+            vscode.postMessage({
+                command: 'mcp_add', kind: mcpKind, scope: mcpAddScope.value(), name: v('mcp-name'), commandLine: v('mcp-command'),
+                env: v('mcp-env'), url: v('mcp-url'), headers: v('mcp-headers'), json: v('mcp-json'),
+            });
+        });
+        renderMcpAdd();
+
+        function mcpInstallForm(entry) {
+            const form = el('form', 'mcp-form');
+            const field = (label, description, attrs) => {
+                const wrap = el('div');
+                const caption = el('label', 'config-label', label);
+                const input = el('input', 'config-input');
+                Object.assign(input, { type: 'text', spellcheck: false, autocomplete: 'off' }, attrs);
+                input.id = 'mcp-i-' + Math.random().toString(36).slice(2);
+                caption.htmlFor = input.id;
+                wrap.appendChild(caption);
+                wrap.appendChild(input);
+                if (description) { wrap.appendChild(el('div', 'config-hint', description)); }
+                form.appendChild(wrap);
+                return input;
+            };
+            const name = field('Nome', '', { value: entry.name, required: true });
+            const inputs = entry.inputs.map(i => [i.key, field(
+                i.label + (i.required ? '' : ' (opcional)'),
+                [i.description, i.secret ? 'Fica no cofre do VS Code.' : ''].filter(Boolean).join(' '),
+                { type: i.secret ? 'password' : 'text', value: i.default || '', required: i.required }
+            )]);
+            const scope = mcpScopeField();
+            form.appendChild(scope.node);
+
+            const t = entry.template;
+            const runs = t.url || [t.command, ...(t.args || []).flat()].join(' ');
+            form.appendChild(el('div', 'mcp-note', t.url ? 'Vai conectar em:' : 'Vai executar no seu computador:'));
+            form.appendChild(el('div', 'mcp-target', runs.replace(/\$\{input:([^}]+)\}/g, '<$1>')));
+
+            const actions = el('div', 'mcp-actions');
+            const ok = el('button', 'btn primary', 'Adicionar');
+            ok.type = 'submit';
+            const cancel = el('button', 'btn', 'Cancelar');
+            cancel.type = 'button';
+            cancel.addEventListener('click', () => form.remove());
+            actions.appendChild(ok);
+            actions.appendChild(cancel);
+            form.appendChild(actions);
+            form.addEventListener('submit', (e) => {
+                e.preventDefault();
+                mcpShowError('');
+                mcpBusy(true);
+                vscode.postMessage({
+                    command: 'mcp_install', id: entry.id, name: name.value, scope: scope.value(),
+                    values: Object.fromEntries(inputs.map(([key, input]) => [key, input.value])),
+                });
+            });
+            return form;
+        }
+
+        function mcpStoreCard(entry) {
+            const card = el('div', 'mcp-card');
+            const head = el('div', 'mcp-card-head');
+            const title = el('span', 'mcp-card-name', entry.title);
+            title.title = entry.title;
+            head.appendChild(title);
+            if (entry.requires) {
+                const needs = el('span', 'badge', entry.requires);
+                needs.title = 'Precisa de ' + entry.requires + ' instalado';
+                head.appendChild(needs);
+            }
+            head.appendChild(el('span', 'grow'));
+            const installed = entry.source === 'featured' && mcpState.servers.some(s => s.name === entry.name);
+            const add = el('button', 'btn small', installed ? 'Adicionado' : 'Adicionar');
+            add.disabled = installed;
+            add.addEventListener('click', () => {
+                const open = card.querySelector('.mcp-form');
+                if (open) { open.remove(); return; }
+                mcpStore.querySelectorAll('.mcp-form').forEach(f => f.remove());
+                const form = mcpInstallForm(entry);
+                card.appendChild(form);
+                const first = [...form.querySelectorAll('input')].find(i => !i.value);
+                if (first) { first.focus(); }
+                form.scrollIntoView({ block: 'nearest' });
+            });
+            head.appendChild(add);
+            card.appendChild(head);
+            card.appendChild(el('div', 'mcp-note', entry.description));
+            const by = el('div', 'mcp-note', 'por ' + entry.publisher);
+            if (entry.link) {
+                by.appendChild(document.createTextNode(' · '));
+                const a = el('a', '', 'Site');
+                a.href = entry.link;
+                a.title = entry.link;
+                by.appendChild(a);
+            }
+            card.appendChild(by);
+            return card;
+        }
+
+        function renderMcpStore() {
+            mcpStore.replaceChildren();
+            const q = mcpQuery.value.trim().toLowerCase();
+            const featured = mcpState.featured.filter(e => !q || (e.title + ' ' + e.name + ' ' + e.description + ' ' + e.publisher).toLowerCase().includes(q));
+            if (featured.length > 0) {
+                mcpStore.appendChild(el('div', 'mcp-section', 'Em destaque'));
+                featured.forEach(e => mcpStore.appendChild(mcpStoreCard(e)));
+            }
+            if (!mcpSearch) {
+                if (q) { mcpStore.appendChild(el('div', 'mcp-note', 'Aperte Enter para buscar tambem no registro oficial do MCP.')); }
+                return;
+            }
+            mcpStore.appendChild(el('div', 'mcp-section', 'Registro oficial: "' + mcpSearch.query + '"'));
+            mcpStore.appendChild(el('div', 'mcp-note', 'Servidores publicados por terceiros, sem revisao do Eucode. Confira o autor antes de adicionar.'));
+            mcpSearch.entries.forEach(e => mcpStore.appendChild(mcpStoreCard(e)));
+            if (mcpSearch.loading) { mcpStore.appendChild(el('div', 'mcp-note', 'Buscando…')); return; }
+            if (mcpSearch.error) { mcpStore.appendChild(el('div', 'mcp-note err', mcpSearch.error)); return; }
+            if (mcpSearch.nextCursor) {
+                const more = el('button', 'btn', 'Carregar mais');
+                more.addEventListener('click', () => runMcpSearch(mcpSearch.query, mcpSearch.nextCursor));
+                mcpStore.appendChild(more);
+            } else if (mcpSearch.entries.length === 0) {
+                mcpStore.appendChild(el('div', 'mcp-note', 'Nenhum servidor compativel encontrado.'));
+            }
+        }
+
+        function runMcpSearch(query, cursor) {
+            mcpSearch = cursor ? { ...mcpSearch, loading: true, error: '' } : { query, entries: [], loading: true };
+            renderMcpStore();
+            vscode.postMessage({ command: 'mcp_search', query, cursor, seq: ++mcpSearchSeq });
+        }
+        document.getElementById('mcp-search').addEventListener('submit', (e) => {
+            e.preventDefault();
+            const query = mcpQuery.value.trim();
+            if (query) { runMcpSearch(query); }
+        });
+        mcpQuery.addEventListener('input', () => { mcpSearch = null; mcpSearchSeq++; renderMcpStore(); });
+
+        // ── Skills (do Eucode, Claude, Codex e Gemini) ──
+        // Nomes e descricoes vem de arquivos de terceiros: sempre textContent.
+        const skillsPanel = document.getElementById('skills-panel');
+        const skillsError = document.getElementById('skills-error');
+        const skillsQuery = document.getElementById('skills-query');
+        const skillsForm = document.getElementById('skills-form');
+        let skillsState = { skills: [], hasWorkspace: false };
+
+        function skillsTab(tab) {
+            skillsPanel.querySelectorAll('.mcp-tab').forEach(b => b.classList.toggle('active', b.dataset.tab === tab));
+            skillsPanel.querySelectorAll('.mcp-view').forEach(v => v.classList.toggle('active', v.dataset.view === tab));
+            skillsShowError('');
+            skillsPanel.scrollTop = 0;
+        }
+        function skillsShowError(text) {
+            skillsError.textContent = text || '';
+            skillsError.hidden = !text;
+            if (text) { skillsError.scrollIntoView({ block: 'nearest' }); }
+        }
+        document.getElementById('skills-btn').addEventListener('click', () => {
+            if (skillsPanel.classList.contains('open')) { skillsPanel.classList.remove('open'); return; }
+            configPanel.classList.remove('open');
+            sessionsPanel.classList.remove('open');
+            mcpPanel.classList.remove('open');
+            skillsPanel.classList.add('open');
+            skillsShowError('');
+            vscode.postMessage({ command: 'skills_open' });
+        });
+        document.getElementById('skills-close').addEventListener('click', () => skillsPanel.classList.remove('open'));
+        document.getElementById('skills-refresh').addEventListener('click', () => vscode.postMessage({ command: 'skills_open' }));
+        skillsPanel.querySelectorAll('.mcp-tab').forEach(b => b.addEventListener('click', () => skillsTab(b.dataset.tab)));
+        skillsQuery.addEventListener('input', renderSkills);
+
+        function renderSkills() {
+            const list = document.getElementById('skills-list');
+            list.replaceChildren();
+            const q = skillsQuery.value.trim().toLowerCase();
+            const shown = skillsState.skills.filter(s => [s.name, s.description, ...s.sources].join(' ').toLowerCase().includes(q));
+            if (shown.length === 0) {
+                const empty = el('div', 'mcp-empty', q ? 'Nenhuma skill encontrada.' : 'Nenhuma skill neste computador ou projeto.');
+                if (!q) {
+                    const go = el('button', 'btn primary', 'Criar uma skill');
+                    go.addEventListener('click', () => skillsTab('create'));
+                    empty.appendChild(go);
+                }
+                list.appendChild(empty);
+                return;
+            }
+            shown.forEach(s => {
+                const card = el('div', 'mcp-card');
+                const head = el('div', 'mcp-card-head');
+                const title = el('span', 'mcp-card-name', s.name);
+                title.title = s.name;
+                head.appendChild(title);
+                if (s.scope === 'workspace') { head.appendChild(el('span', 'badge', 'projeto')); }
+                head.appendChild(el('span', 'grow'));
+                if (s.own) {
+                    const remove = el('button', 'session-delete');
+                    remove.title = 'Excluir';
+                    remove.setAttribute('aria-label', 'Excluir ' + s.name);
+                    remove.innerHTML = '<svg class="ico" viewBox="0 0 16 16"><path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.5 8.500h6l.5-8.500"/></svg>';
+                    remove.addEventListener('click', () => vscode.postMessage({ command: 'skills_remove', name: s.name }));
+                    head.appendChild(remove);
+                }
+                card.appendChild(head);
+                const d = s.description;
+                const note = el('div', 'mcp-note', d.length > 180 ? d.slice(0, 179) + '…' : d);
+                note.title = d;
+                card.appendChild(note);
+                card.appendChild(el('div', 'mcp-note', 'de ' + s.sources.join(', ')));
+                const actions = el('div', 'mcp-actions');
+                if (s.userInvocable) {
+                    const use = el('button', 'btn small', 'Usar');
+                    use.setAttribute('aria-label', 'Usar ' + s.name);
+                    use.addEventListener('click', () => {
+                        skillsPanel.classList.remove('open');
+                        acceptAutocomplete({ command: '/' + s.name });
+                        input.dispatchEvent(new Event('input'));
+                    });
+                    actions.appendChild(use);
+                }
+                const open = el('button', 'btn small', 'Abrir arquivo');
+                open.setAttribute('aria-label', 'Abrir arquivo de ' + s.name);
+                open.addEventListener('click', () => vscode.postMessage({ command: 'skills_file', name: s.name }));
+                actions.appendChild(open);
+                card.appendChild(actions);
+                list.appendChild(card);
+            });
+        }
+
+        let skillScope = null;
+        function renderSkillScope() {
+            if (skillScope && skillScope.hasWorkspace === skillsState.hasWorkspace) { return; }
+            skillScope = { ...scopeField(skillsState.hasWorkspace), hasWorkspace: skillsState.hasWorkspace };
+            document.getElementById('skill-scope').replaceChildren(skillScope.node);
+        }
+        renderSkillScope();
+        skillsForm.addEventListener('submit', (e) => {
+            e.preventDefault();
+            const v = (id) => document.getElementById(id).value;
+            skillsShowError('');
+            vscode.postMessage({ command: 'skills_create', name: v('skill-name'), description: v('skill-desc'), content: v('skill-content'), scope: skillScope.value() });
+        });
+
+        function handleSkillsMessage(msg) {
+            if (msg.command === 'skills_state') {
+                skillsState = msg;
+                renderSkills();
+                renderSkillScope();
+            } else if (msg.command === 'skills_saved') {
+                skillsForm.reset();
+                skillsTab('list');
+                skillsQuery.value = msg.name;
+            } else if (msg.command === 'skills_error') { skillsShowError(msg.error); }
+        }
+
+        function handleMcpMessage(msg) {
+            if (msg.command === 'mcp_show') { openMcp(); mcpTab('installed'); }
+            else if (msg.command === 'mcp_state') {
+                const firstLoad = mcpState.featured.length === 0;
+                mcpState = msg;
+                renderMcpList();
+                renderMcpAdd();
+                // A Loja so e redesenhada na primeira carga: um servidor conectando
+                // em segundo plano nao pode apagar o formulario aberto.
+                if (firstLoad) { renderMcpStore(); }
+            } else if (msg.command === 'mcp_saved') {
+                mcpBusy(false);
+                mcpForm.reset();
+                mcpTab('installed');
+            } else if (msg.command === 'mcp_error') {
+                mcpBusy(false);
+                mcpShowError(msg.error);
+                renderMcpList(); // devolve o interruptor ao estado real
+            } else if (msg.command === 'mcp_search_result' && msg.seq === mcpSearchSeq && mcpSearch) {
+                mcpSearch = {
+                    query: mcpSearch.query, loading: false, error: msg.error,
+                    entries: msg.append ? [...mcpSearch.entries, ...msg.entries] : msg.entries,
+                    nextCursor: msg.nextCursor,
+                };
+                renderMcpStore();
+            }
+        }
+
         // ── Messages from extension ──
         window.addEventListener('message', function(event) {
             const msg = event.data;
 
-            if (msg.command === 'load_config') {
+            if (typeof msg.command === 'string' && msg.command.startsWith('mcp_')) {
+                handleMcpMessage(msg);
+            } else if (typeof msg.command === 'string' && msg.command.startsWith('skills_')) {
+                handleSkillsMessage(msg);
+            } else if (msg.command === 'load_config') {
                 savedSettings = { provider: msg.provider, apiHost: msg.apiHost, apiKey: msg.apiKey || '', model: msg.model || '', enabledTools: msg.enabledTools || ALL_TOOLS.map(t => t.name), ragEnabled: !!msg.ragEnabled, ragProvider: msg.ragProvider || 'chroma', ragEndpoint: msg.ragEndpoint || 'http://localhost:8000', ragCollection: msg.ragCollection || 'eucode', ragEmbedHost: msg.ragEmbedHost || 'http://localhost:1234', ragEmbedModel: msg.ragEmbedModel || '', hybridEnabled: !!msg.hybridEnabled, supportProvider: msg.supportProvider || 'anthropic', supportApiKey: msg.supportApiKey || '', supportModel: msg.supportModel || '', inlineCompletionEnabled: !!msg.inlineCompletionEnabled, fixWithEucodeEnabled: !!msg.fixWithEucodeEnabled, customCommandsScope: msg.customCommandsScope || 'workspace', hybridIntensity: [25,50,75,100].includes(msg.hybridIntensity) ? msg.hybridIntensity : 50, projectIntelEnabled: msg.projectIntelEnabled !== false, contextTokenBudget: (typeof msg.contextTokenBudget === 'number' ? msg.contextTokenBudget : 0), jarvisEnabled: !!msg.jarvisEnabled, jarvisAutoSpeak: msg.jarvisAutoSpeak !== false, jarvisTtsVoice: msg.jarvisTtsVoice || '', jarvisTtsRate: msg.jarvisTtsRate || 1.03, whisperEndpoint: msg.whisperEndpoint || 'http://localhost:1234', whisperModel: msg.whisperModel || 'whisper-1', whisperLanguage: msg.whisperLanguage || 'pt', voiceServerEnabled: !!msg.voiceServerEnabled, voiceServerPort: msg.voiceServerPort || 9876, voiceServerExposeNetwork: !!msg.voiceServerExposeNetwork, micDeviceIndex: msg.micDeviceIndex || '', wakeWordEnabled: !!msg.wakeWordEnabled, wakeWord: msg.wakeWord || 'eucode' };
                 customCommandsScope = savedSettings.customCommandsScope;
                 jlog('load_config recebido | jarvisEnabled =', savedSettings.jarvisEnabled,
@@ -3835,6 +3157,7 @@
                 jarvisFeatureEnabled = !!msg.jarvisFeatureEnabled;
                 if (msg.providerContextDefaults) { providerContextDefaults = msg.providerContextDefaults; }
                 syncHybridModeWithSettings();
+                updateModelName();
                 applyJarvisFeatureFlag();
             } else if (msg.command === 'load_sessions') {
                 renderSessions(msg.sessions);
@@ -3842,6 +3165,7 @@
                 // Limpa o chat e renderiza o historico da sessao
                 const rows = chatContainer.querySelectorAll('.message-row');
                 rows.forEach(r => r.remove());
+                setChatTitle(DEFAULT_TITLE);
                 if (msg.entries && msg.entries.length > 0) {
                     msg.entries.forEach(e => appendMessage(e.content, e.role === 'user' ? 'user' : 'agent', false, null, e.mode || null));
                 } else {
@@ -3850,6 +3174,7 @@
             } else if (msg.command === 'session_started') {
                 const rows = chatContainer.querySelectorAll('.message-row');
                 rows.forEach(r => r.remove());
+                setChatTitle(DEFAULT_TITLE);
                 appendMessage('Ola! Como posso ajudar?', 'agent');
                 sendBtn.disabled = false;
                 // Reset token counters for the new session
@@ -3863,6 +3188,7 @@
                 // Se digitou nova chave, reflete; senao mantem a existente
                 // (campo vazio = "nao alterar"). Assim os pontinhos persistem.
                 if (configKeyInput.value.trim()) { savedSettings.apiKey = configKeyInput.value.trim(); }
+                updateModelName();
                 savedSettings.enabledTools = getEnabledTools();
                 savedSettings.ragEnabled = configRagEnabled.checked;
                 savedSettings.ragProvider = configRagProvider.value;
@@ -3922,10 +3248,10 @@
                 appendConfirmCard(msg.id, msg.filePath, msg.before, msg.after);
                 speakApprovalPrompt('write', msg.filePath);
             } else if (msg.command === 'todo_update') {
-                renderTodoList(msg.todos);
+                renderTodoList(msg.todos, msg.intro);
             } else if (msg.command === 'confirm_command') {
                 clearStatus();
-                appendConfirmCommandCard(msg.id, msg.cmd, msg.cwd);
+                appendConfirmCommandCard(msg.id, msg.cmd, msg.cwd, msg.mcpServer, msg.access);
                 speakApprovalPrompt('command', msg.cmd);
             } else if (msg.command === 'voice_approval_listening') {
                 showVoiceApprovalBanner('🎙 Diga "sim" ou "não" para responder…');
@@ -3977,9 +3303,11 @@
                 if (msg.running) {
                     // Nova execucao: permite falar um preambulo igual ao anterior.
                     _lastPreamble = '';
+                    startActivityClock();
                 }
                 if (!msg.running) {
                     currentTodoCard = null;
+                    stopActivityClock();
                     // Failsafe: ao parar a execucao (stop pelo usuario ou fim
                     // do loop), garante que nenhum item de status fique girando.
                     const tl = getTimeline();
@@ -3997,7 +3325,7 @@
                     // de congelar o JSON cru na timeline.
                     const tl = getTimeline();
                     if (tl) {
-                        const responseItem = tl.querySelector('.tl-item.tl-response');
+                        const responseItem = streamBubble?.closest('.tl-item');
                         if (responseItem) { responseItem.remove(); }
                     }
                     streamBubble = null;
@@ -4014,13 +3342,13 @@
                     // limpa o estado de streaming mas mantem o conteudo visivel na timeline
                     const tl = getTimeline();
                     if (tl) {
-                        const responseItem = tl.querySelector('.tl-item.tl-response');
+                        const responseItem = streamBubble?.closest('.tl-item');
                         if (responseItem) {
                             const body = responseItem.querySelector('.tl-body');
                             const pre = responseItem.querySelector('.tl-stream');
-                            if (pre && streamText) {
+                            if (streamText) {
                                 // Converte o texto parcial em markdown fixo
-                                pre.remove();
+                                pre?.remove();
                                 const md = document.createElement('div');
                                 md.innerHTML = marked.parse(stripSpecialTokens(streamText));
                                 body.appendChild(md);
@@ -4063,6 +3391,7 @@
                         item.appendChild(body);
                         tl.appendChild(item);
                         streamBubble = body;
+                        setActivity('Escrevendo a resposta...');
                     } else {
                         // CHAT fallback — usa a bubble da mensagem em loading
                         const loadingBubble = chatContainer.querySelector('[data-loading]');
@@ -4099,9 +3428,9 @@
             } else if (msg.command === 'wake_word_state') {
                 if (wakeWordStatus) {
                     const labels = { listening: '● ouvindo…', recording: '● gravando…', transcribing: '● transcrevendo…', idle: '' };
-                    const colors = { listening: '#5a9a6a', recording: '#b0524f', transcribing: '#f59e0b', idle: '#888' };
+                    const colors = { listening: 'var(--ok)', recording: 'var(--err)', transcribing: 'var(--warn)', idle: 'var(--muted)' };
                     wakeWordStatus.textContent = labels[msg.state] || '';
-                    wakeWordStatus.style.color = colors[msg.state] || '#888';
+                    wakeWordStatus.style.color = colors[msg.state] || 'var(--muted)';
                 }
                 applyListenGlow(msg.state);
                 if (msg.error) { jlog('wake_word erro: ' + msg.error); }
@@ -4147,11 +3476,11 @@
                 const url = 'http://' + recommendedHost + ':' + msg.port;
                 configPairingInfo.style.display = 'block';
                 configPairingContent.innerHTML =
-                    '<div><b>Status:</b> ' + (msg.running ? '<span style="color:#5a9a6a">rodando</span>' : '<span style="color:#b0524f">parado</span>') + '</div>' +
+                    '<div><b>Status:</b> ' + (msg.running ? '<span style="color:var(--ok)">rodando</span>' : '<span style="color:var(--err)">parado</span>') + '</div>' +
                     '<div><b>URL:</b> ' + url + '</div>' +
                     '<div><b>Token:</b> <span style="word-break:break-all">' + msg.token + '</span></div>' +
                     '<div><b>IPs locais:</b> ' + ips + '</div>' +
-                    '<div style="margin-top:6px;color:#888;font-size:10px;">Use estes dados no app mobile. Authorization: Bearer &lt;token&gt;.</div>';
+                    '<div style="margin-top:6px;color:var(--muted);font-size:10px;">Use estes dados no app mobile. Authorization: Bearer &lt;token&gt;.</div>';
                 return;
             } else if (msg.command === 'voice_server_status') {
                 if (!msg.running && msg.error) {
@@ -4270,6 +3599,7 @@
                     }
                 }
 
+                closeActivity(tl);
                 // Para a animacao da loading bubble mas mantem a timeline visivel no chat
                 if (loadingBubble) {
                     loadingBubble.classList.remove('loading');
@@ -4283,6 +3613,99 @@
         });
 
         function getTimeline() { return document.getElementById('agent-timeline'); }
+
+        // ── Linha de atividade ──
+        // O que o agente faz agora e ha quanto tempo. Clicar abre as etapas.
+        let activityStart = 0;
+        let activityTimer = null;
+
+        function formatElapsed(ms) {
+            const s = Math.floor(ms / 1000);
+            return s < 60 ? `${s} s` : s < 3600 ? `${Math.floor(s / 60)} min ${s % 60} s` : `${Math.floor(s / 3600)} h ${Math.floor(s / 60) % 60} min`;
+        }
+
+        function activityOf(tl) { return (tl || getTimeline())?.parentElement?.querySelector(':scope > .activity') || null; }
+
+        function createActivity(timeline) {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'activity';
+            btn.title = 'Mostrar ou ocultar as etapas';
+            btn.setAttribute('aria-expanded', 'false');
+            btn.innerHTML = '<span class="activity-spin" aria-hidden="true"><i></i><i></i><i></i><i></i></span><span class="activity-label"></span><span class="activity-time"></span><span class="activity-chevron" aria-hidden="true">\u203a</span>';
+            btn.addEventListener('click', () => {
+                btn.setAttribute('aria-expanded', String(timeline.classList.toggle('expanded')));
+            });
+            return btn;
+        }
+
+        function setActivity(text, tl) {
+            const el = activityOf(tl)?.querySelector('.activity-label');
+            if (el) { el.textContent = text.replace(/(\.{3}|\u2026)$/, ''); }
+        }
+
+        function tickActivity() {
+            const el = activityOf()?.querySelector('.activity-time');
+            if (el && activityStart) { el.textContent = formatElapsed(Date.now() - activityStart); }
+        }
+
+        function startActivityClock() {
+            stopActivityClock();
+            activityStart = Date.now();
+            activityTimer = setInterval(tickActivity, 1000);
+            tickActivity();
+        }
+
+        function stopActivityClock() {
+            if (activityTimer) { tickActivity(); }
+            clearInterval(activityTimer);
+            activityTimer = null;
+        }
+
+        // Trecho encerrado: a linha vira o resumo das etapas e sobe para antes
+        // do texto, com a lista de tarefas logo acima da resposta final.
+        function closeActivity(tl) {
+            const activity = activityOf(tl);
+            if (!activity) { return; }
+            const n = tl.querySelectorAll('.tl-toolcard').length;
+            activity.querySelector('.activity-label').textContent = n === 0 ? 'Etapas' : n === 1 ? '1 acao' : `${n} acoes`;
+            tl.parentElement.insertBefore(activity, tl);
+            const card = tl.parentElement.querySelector(':scope > .todo-card');
+            const answers = tl.querySelectorAll(':scope > .tl-response');
+            if (card && answers.length > 0) { tl.insertBefore(card, answers[answers.length - 1]); }
+        }
+
+        // Fecha o trecho atual da resposta para o que vier depois aparecer abaixo
+        // da mensagem nova do usuario. O texto ja recebido fica onde esta.
+        function sealTimeline() {
+            const tl = getTimeline();
+            const loading = chatContainer.querySelector('[data-loading]');
+            const pre = (tl || loading)?.querySelector('.tl-stream');
+            if (pre) {
+                const md = document.createElement('div');
+                md.innerHTML = marked.parse(stripSpecialTokens(streamText));
+                pre.replaceWith(md);
+            }
+            if (liveTelemetryItem) { liveTelemetryItem.remove(); }
+            liveTelemetryItem = null;
+            liveTelemetryChips = null;
+            liveTelemetryPending = null;
+            streamBubble = null;
+            streamText = '';
+            if (tl) {
+                tl.querySelectorAll('.tl-item.active').forEach(el => el.classList.replace('active', 'done'));
+                closeActivity(tl);
+                tl.removeAttribute('id');
+            }
+            if (loading) {
+                loading.querySelector('.chat-pending-dots')?.remove();
+                loading.classList.remove('loading');
+                delete loading.dataset.loading;
+                // Nada aconteceu neste trecho: nao deixa uma resposta vazia no chat.
+                const empty = tl ? !tl.querySelector('.tl-response, .tl-toolcard, .tl-hybrid') : !loading.textContent.trim();
+                if (empty && !loading.querySelector('img')) { loading.closest('.message-row')?.remove(); }
+            }
+        }
 
         // Itera o texto encontrando TODOS os nomes de arquivo (algo.ext)
         // e os envolve em <span class="tl-filename"> para destacar em amarelo.
@@ -4355,6 +3778,7 @@
             const timeline = getTimeline();
             if (!timeline) { return; }
             addTimelineItem(text, timeline);
+            setActivity(text, timeline);
         }
 
         function clearStatus() {
@@ -4380,7 +3804,7 @@
                 // Sempre exibe o contador; quando nao houver valor, mostra 0
                 const value = (tokens == null) ? 0 : (typeof tokens === 'number' ? tokens : Number(tokens) || 0);
                 tokenCounter.style.display = 'inline-flex';
-                tokenCounter.textContent = `Tokens: ${value}`;
+                tokenCounter.textContent = (value < 1000 ? value : (value / 1000).toFixed(1).replace('.', ',') + ' mil') + ' tokens';
                 try { console.debug('[webview] updateTokenCounter', value); } catch (e) {}
             } catch (e) {
                 // ignore
@@ -4653,7 +4077,8 @@
 
             const label = document.createElement('span');
             label.className = 'tl-text';
-            label.textContent = cmd ? `Running: ${cmd}` : 'Running command...';
+            label.textContent = cmd ? `Executando: ${cmd}` : 'Executando um comando...';
+            setActivity(label.textContent);
 
             const card = document.createElement('div');
             card.className = 'tl-toolcard';
@@ -4709,6 +4134,7 @@
 
         function appendCommandChunk(chunk) {
             if (!activeTerminal) { startTerminal(''); }
+            if (!activeTerminal) { return; }
             activeTerminal.textContent += chunk;
             activeTerminal.scrollTop = activeTerminal.scrollHeight;
             chatContainer.scrollTop = chatContainer.scrollHeight;
@@ -4746,6 +4172,7 @@
         }
 
         function renderToolResult(name, args, output, success) {
+            if (name === 'todo_update') { return; } // ja aparece como lista
             const timeline = getTimeline();
             if (!timeline) { return; }
             const item = timeline.querySelector('.tl-item.active') || timeline.lastElementChild;
@@ -4818,10 +4245,19 @@
         let acSelectedIdx = 0;
 
         function classifyCommandIcon(cmd) {
+            if (cmd.skill) { return { cls: '', icon: 'menu_book' }; }
             if (cmd.autoMode && cmd.hybridMode) { return { cls: 'both', icon: 'auto_awesome' }; }
             if (cmd.autoMode) { return { cls: 'auto', icon: 'bolt' }; }
             if (cmd.hybridMode) { return { cls: 'hybrid', icon: 'diamond' }; }
             return { cls: '', icon: 'terminal' };
+        }
+
+        // Comandos do usuario e skills no mesmo menu; no empate de nome vale o comando.
+        function slashItems() {
+            const taken = new Set(customCommands.map(c => c.command.toLowerCase()));
+            return [...customCommands, ...skillsState.skills
+                .filter(s => s.userInvocable && !taken.has('/' + s.name.toLowerCase()))
+                .map(s => ({ command: '/' + s.name, description: s.description, skill: true }))];
         }
 
         function renderAutocomplete() {
@@ -4834,12 +4270,12 @@
                 return;
             }
             const query = trimmed.toLowerCase();
-            const matches = customCommands.filter(c => c.command.toLowerCase().startsWith(query));
+            const matches = getAutocompleteMatches();
             acBox.innerHTML = '';
             if (matches.length === 0) {
                 const empty = document.createElement('div');
                 empty.className = 'cmd-ac-empty';
-                empty.textContent = customCommands.length === 0
+                empty.textContent = slashItems().length === 0
                     ? 'Nenhum comando definido. Configure em eucode.json.'
                     : `Nenhum comando casa com "${trimmed}".`;
                 acBox.appendChild(empty);
@@ -4851,22 +4287,24 @@
                 const item = document.createElement('div');
                 item.className = 'cmd-ac-item' + (i === acSelectedIdx ? ' selected' : '');
                 const cls = classifyCommandIcon(cmd);
+                item.title = cmd.command + (cmd.description ? '\n' + cmd.description : '');
                 item.innerHTML = `
                     <div class="cmd-ac-icon ${cls.cls}"><span class="mi" style="font-size:13px">${cls.icon}</span></div>
-                    <span class="cmd-ac-name">${cmd.command}</span>
+                    <span class="cmd-ac-name">${escapeHtml(cmd.command)}</span>
                     <span class="cmd-ac-desc">${cmd.description ? escapeHtml(cmd.description) : ''}</span>
                 `;
                 item.addEventListener('click', () => acceptAutocomplete(cmd));
                 acBox.appendChild(item);
             });
             acBox.style.display = 'block';
+            acBox.children[acSelectedIdx]?.scrollIntoView({ block: 'nearest' });
         }
 
         function getAutocompleteMatches() {
             const trimmed = input.value.trim();
             if (!trimmed.startsWith('/') || trimmed.includes(' ')) { return []; }
             const query = trimmed.toLowerCase();
-            return customCommands.filter(c => c.command.toLowerCase().startsWith(query));
+            return slashItems().filter(c => c.command.toLowerCase().startsWith(query));
         }
 
         function acceptAutocomplete(cmd) {
@@ -4986,10 +4424,19 @@
 
             // Se o agente está rodando, injeta a mensagem na execução em curso
             if (agentRunning) {
-                appendMessage(expanded ? `${expanded.displayLabel} → ${text}` : text, 'user');
+                if (!text) { return; }
+                const todoCard = currentTodoCard; // a lista acompanha a mensagem nova
+                todoCard?.remove();
+                sealTimeline();
+                appendMessage(expanded ? `${expanded.displayLabel} → ${text}` : text, 'user', false, null, chatMode ? 'chat' : null);
+                appendMessage('', 'agent', true, null, chatMode ? 'chat' : null);
+                const activity = activityOf();
+                if (todoCard && activity) { activity.before(todoCard); }
+                updateStatus('Mensagem recebida, entra na proxima etapa...');
+                tickActivity();
                 input.value = '';
                 input.style.height = 'auto';
-                vscode.postMessage({ command: 'inject_message', text });
+                vscode.postMessage({ command: 'inject_message', text, autoMode: effectiveAuto, hybridMode: effectiveHybrid, chatMode });
                 return;
             }
 
@@ -5012,7 +4459,7 @@
             appendMessage(userDisplay, 'user', false, imageDataUrl, chatMode ? 'chat' : null);
             input.value = '';
             input.style.height = 'auto';
-            sendBtn.disabled = true;
+            setAgentRunning(true); // o botao segue ativo: mensagens novas entram na tarefa
             streamBubble = null;
             streamText = '';
             streamRafPending = false;
@@ -5058,7 +4505,9 @@
                         renderAutocomplete();
                         return;
                     }
-                    if (e.key === 'Tab') {
+                    // Enter completa um nome digitado pela metade; completo, envia.
+                    const partial = !matches.some(m => m.command.toLowerCase() === input.value.trim().toLowerCase());
+                    if (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey && partial)) {
                         e.preventDefault();
                         acceptAutocomplete(matches[acSelectedIdx]);
                         return;
