@@ -106,6 +106,7 @@ function parseTodos(raw) {
     return todos;
 }
 // "Posso continuar com o proximo item?": pede licenca, nao informacao.
+const HEAVY_WINDOW = 32768; // acima disso, janela e a suspeita de lentidao
 const ASKS_TO_GO_ON = /\b(posso|devo|podemos|quer que eu|deseja que eu|gostaria que eu|gostaria de|deseja|quer)\b[^?]{0,60}\b(continu\w*|pross\w*|segu(ir|imos|irmos|indo)|avan[cç]\w*|pr[oó]xim[oa])\b[^?]*\?\s*$/i;
 const MAX_TODO_REMINDERS = 3;
 // Vale oferecer o CLI? So em trabalho grande, ou quando o usuario pede por ele.
@@ -895,6 +896,24 @@ options = {}) {
     let serverFailures = 0; // seguidas
     let responded = false; // o modelo ja respondeu nesta tarefa
     const RETRY_WAITS = [1500, 6000, 15000, 30000, 60000, 60000];
+    // Modelo local muito lento: quase sempre a janela carregada nao cabe na placa de
+    // video e parte dele roda na memoria comum. Diz isso em vez de so "Pensando".
+    const slowHint = async () => {
+        const loaded = await (0, api_client_1.detectContextWindow)(provider ?? '', endpoint, authHeaders, model);
+        return loaded && loaded > HEAVY_WINDOW
+            ? `A janela carregada (${loaded} tokens) deve ser grande demais para a memoria. ${provider === 'lmstudio' ? 'No LM Studio, recarregue o modelo com Context Length de 32768 ou menos.' : 'Recarregue o modelo com uma janela menor.'}`
+            : 'O computador pode estar sem memoria livre. Feche outros programas ou use um modelo menor.';
+    };
+    let slowReason;
+    const onWaiting = (seconds) => {
+        slowReason ?? (slowReason = slowHint());
+        const time = seconds < 60 ? `${seconds} s` : `${Math.floor(seconds / 60)} min ${seconds % 60} s`;
+        waitingFor = seconds;
+        void slowReason.then(why => { if (waitingFor === seconds) {
+            onStatus(`Modelo ainda lendo o pedido (${time})${seconds >= 60 ? `. ${why}` : '...'}`);
+        } });
+    };
+    let waitingFor = 0; // zera quando a resposta chega: aviso atrasado nao aparece
     const pause = (ms) => new Promise(resolve => {
         const end = () => { clearTimeout(timer); signal?.removeEventListener('abort', end); resolve(); };
         const timer = setTimeout(end, ms);
@@ -1757,7 +1776,8 @@ Output a NUMBERED list of 3-7 short steps. STRICT format rules:
                 : undefined;
             const result = provider === 'anthropic' && anthropicApiKey
                 ? await (0, api_client_1.callAnthropicAI)(anthropicApiKey, withImages(roundMessages), activeTools, model, signal, onChunk, onLiveTelemetry)
-                : await (0, api_client_1.callAI)(endpoint, authHeaders, withImages(roundMessages), activeTools, model, signal, onChunk, onLiveTelemetry, provider === 'lmstudio' && emptyResponseStreak > 0);
+                : await (0, api_client_1.callAI)(endpoint, authHeaders, withImages(roundMessages), activeTools, model, signal, onChunk, onLiveTelemetry, provider === 'lmstudio' && emptyResponseStreak > 0, onWaiting);
+            waitingFor = 0;
             // If the model called a tool, the streamed text was reasoning/preamble —
             // tell the UI to discard it so the bubble doesn't show stale content.
             if (result.toolCall && streamedSoFar) {
@@ -1787,7 +1807,8 @@ Output a NUMBERED list of 3-7 short steps. STRICT format rules:
                 // para recarregar o modelo, e desistir jogaria o trabalho para o usuario.
                 const passing = result.errorReason === 'server_error'
                     || responded && ['connection', 'timeout', 'rate_limit'].includes(result.errorReason ?? '');
-                if (passing && serverFailures < (responded && !chatMode ? RETRY_WAITS.length : 2)) {
+                // Depois de uma espera longa, uma nova tentativa basta.
+                if (passing && serverFailures < (result.errorReason === 'timeout' ? 1 : responded && !chatMode ? RETRY_WAITS.length : 2)) {
                     serverFailures++;
                     checkWindow = true;
                     if (streamedSoFar) {
@@ -1804,7 +1825,9 @@ Output a NUMBERED list of 3-7 short steps. STRICT format rules:
                 // parcial mesmo com erro. A mensagem de diagnostico vai junto.
                 const detail = result.errorReason === 'context_too_large'
                     ? `Esta tarefa nao cabe na janela do modelo (${contextTokenBudget} tokens), mesmo resumindo a conversa. ${provider === 'lmstudio' ? 'No LM Studio, recarregue o modelo com Context Length de 16384 ou mais.' : 'Carregue o modelo com uma janela maior.'}`
-                    : result.errorDetail || 'Erro ao chamar o modelo.';
+                    : result.errorReason === 'timeout' && isLocalProvider
+                        ? `O modelo local demorou demais para responder. ${await slowHint()}`
+                        : result.errorDetail || 'Erro ao chamar o modelo.';
                 if (result.partialText && result.partialText.length > 20) {
                     return `${result.partialText}\n\n---\n\n⚠ ${detail}\n(resposta interrompida apos ${result.partialText.length} chars)`;
                 }

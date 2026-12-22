@@ -1,5 +1,5 @@
 import * as http from 'http';
-import { classifyApiError, describeError, resolveModelId } from '../../src/services/api-client';
+import { callAI, classifyApiError, describeError, resolveModelId, STREAM_WAITS } from '../../src/services/api-client';
 
 // Regression coverage for the bug hit while testing MLX + a local RAG
 // embedding model side by side: mlx_lm.server's /v1/models scans the user's
@@ -59,4 +59,44 @@ describe('describeError', () => {
     expect(classifyApiError(describeError(Object.assign(new Error(''), { code: 'ECONNREFUSED' }))).reason).toBe('connection');
   });
   it('nunca fica vazio', () => expect(describeError(new Error(''))).toBe('Error'));
+});
+
+describe('espera do modelo local lento', () => {
+  const normal = { ...STREAM_WAITS };
+  let server: http.Server, url: string, play: (send: (delta: object) => void, end: () => void) => void;
+  beforeAll(async () => {
+    server = http.createServer((req, res) => {
+      req.resume();
+      res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+      play(delta => res.write(`data: ${JSON.stringify({ choices: [{ delta }] })}\n\n`), () => res.end('data: [DONE]\n\n'));
+    });
+    await new Promise<void>(r => server.listen(0, '127.0.0.1', r));
+    url = `http://127.0.0.1:${(server.address() as any).port}/v1/chat/completions`;
+  });
+  beforeEach(() => Object.assign(STREAM_WAITS, { first: 1500, idle: 200, notice: 100 }));
+  afterEach(() => Object.assign(STREAM_WAITS, normal));
+  afterAll(() => { server.closeAllConnections(); return new Promise<void>(r => server.close(() => r())); });
+  const ask = (seen: number[] = []) => callAI(url, {}, [{ role: 'user', content: 'oi' }], [], 'm', undefined, () => {}, undefined, false, s => seen.push(s));
+
+  it('le o pedido por mais tempo que o limite entre pedacos: espera, avisa e responde', async () => {
+    const seen: number[] = [];
+    play = (send, end) => { send({ role: 'assistant', content: '' }); setTimeout(() => { send({ content: 'Pronto' }); end(); }, 600); };
+    expect((await ask(seen)).responseText).toBe('Pronto');
+    const count = seen.length;
+    expect(count).toBeGreaterThanOrEqual(2);
+    await new Promise(r => setTimeout(r, 250));
+    expect(seen).toHaveLength(count); // os avisos param quando a resposta chega
+  });
+  it('nunca responde: desiste no limite longo', async () => {
+    const t0 = Date.now();
+    play = send => send({ role: 'assistant', content: '' });
+    expect((await ask()).errorReason).toBe('timeout');
+    expect(Date.now() - t0).toBeGreaterThanOrEqual(1400);
+  });
+  it('travou depois de comecar: vale o limite curto', async () => {
+    const t0 = Date.now();
+    play = send => send({ reasoning_content: 'pensando' });
+    expect((await ask()).errorReason).toBe('timeout');
+    expect(Date.now() - t0).toBeLessThan(1200);
+  });
 });

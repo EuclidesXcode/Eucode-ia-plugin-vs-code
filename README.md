@@ -534,7 +534,7 @@ Se resumir nao bastar, a conversa recomeca com o contexto base: o seu pedido, a 
 
 Com o servidor MCP `memory` ligado (esta na Loja), o contexto base tambem e salvo nele, sem pedir aprovacao, em um registro por projeto chamado `eucode:<pasta>:<codigo>`. Em uma conversa nova, escreva "continue de onde parou" para recupera-lo. O Eucode nao altera outros registros.
 
-Com menos de 16384 tokens, o Eucode reduz o que envia, e tarefas longas ficam mais lentas por causa dos resumos. Se a memoria do computador permitir, aumente o **Context Length** no LM Studio.
+Com menos de 16384 tokens, o Eucode reduz o que envia, e tarefas longas ficam mais lentas por causa dos resumos. Se a memoria do computador permitir, aumente o **Context Length** no LM Studio. Nao exagere: a janela inteira ocupa memoria mesmo sem uso, e uma que nao cabe na placa de video deixa o modelo muito mais lento. Comece com 16384 ou 32768.
 
 Deixe o campo **Janela de contexto** vazio para o Eucode detectar o tamanho carregado no LM Studio ou no Ollama. Nos demais provedores, informe o valor real.
 

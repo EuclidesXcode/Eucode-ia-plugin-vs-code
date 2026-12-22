@@ -10,22 +10,25 @@ jest.mock('vscode', () => ({
 }), { virtual: true });
 
 import { parseTodos, runAgentLoop } from '../../src/agent/loop';
+import { STREAM_WAITS } from '../../src/services/api-client';
 import { loadSessionMemory } from '../../src/services/memory-service';
 
 describe('continuidade, contexto e acesso ao computador', () => {
     let server: http.Server, url: string, requests: any[], base: string, project: string, outside: string;
     let reply: (body: any, n: number) => any;
+    let loadedWindow = 0, hang = false;
     const text = (content: string) => ({ choices: [{ message: { content } }] });
     const call = (name: string, args: object) => ({ choices: [{ message: { tool_calls: [{ id: 'c', function: { name, arguments: JSON.stringify(args) } }] } }] });
 
     beforeAll(async () => {
         server = http.createServer((req, res) => {
-            if (req.method === 'GET') { res.statusCode = 404; res.end('{}'); return; } // consulta da janela
+            if (req.method === 'GET') { res.statusCode = loadedWindow ? 200 : 404; res.end(JSON.stringify({ data: [{ id: 'm', state: 'loaded', type: 'vlm', loaded_context_length: loadedWindow }] })); return; } // consulta da janela
             const chunks: Buffer[] = [];
             req.on('data', c => chunks.push(c));
             req.on('end', () => {
                 const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
                 requests.push(body);
+                if (hang) { return; }
                 const out = reply(body, requests.length) ?? text('SEM RESPOSTA PREVISTA');
                 res.statusCode = out.status ?? 200;
                 res.setHeader('Content-Type', 'application/json');
@@ -44,14 +47,14 @@ describe('continuidade, contexto e acesso ao computador', () => {
     });
     afterEach(() => fs.rmSync(base, { recursive: true, force: true }));
 
-    function run(prompt: string, o: { decision?: string; auto?: boolean; budget?: number; roots?: string[]; isAuto?: () => boolean } = {}) {
+    function run(prompt: string, o: { decision?: string; auto?: boolean; budget?: number; roots?: string[]; isAuto?: () => boolean; stream?: boolean } = {}) {
         let inject!: (m: { text: string }) => void;
         const confirm = jest.fn(async (_r: any) => (o.decision ?? 'once') as any);
         const write = jest.fn(async (_r: any) => true);
         const status: string[] = [], todos: any[] = [];
         const done = runAgentLoop(
             prompt, '', project, url, {}, [], s => { status.push(s); }, () => {}, () => {}, () => {}, write, confirm, () => '', t => { todos.push(t); },
-            'm', !!o.auto, undefined, h => { inject = h; }, 'lmstudio', undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined,
+            'm', !!o.auto, undefined, h => { inject = h; }, 'lmstudio', undefined, undefined, o.stream ? () => {} : undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined,
             'sessao', false, 50, false, 'chroma', undefined, undefined, o.budget ?? 8192, undefined, undefined, undefined, o.roots ?? [project], { isAuto: o.isAuto }
         );
         return { done, confirm, write, status, todos, inject: (m: string) => inject({ text: m }) };
@@ -235,6 +238,19 @@ describe('continuidade, contexto e acesso ao computador', () => {
             expect(r.write.mock.calls.map(c => path.basename(c[0].filePath))).toEqual(['a.txt', 'c.txt']);
             expect(fs.existsSync(path.join(project, 'b.txt'))).toBe(true);
         });
+
+        it('modelo lento por janela grande demais: avisa durante a espera e no erro', async () => {
+            const normal = { ...STREAM_WAITS };
+            Object.assign(STREAM_WAITS, { first: 2600, notice: 1000 });
+            hang = true; loadedWindow = 205568;
+            try {
+                const r = run('oi', { stream: true });
+                const out = await r.done;
+                expect(r.status).toContain('Modelo ainda lendo o pedido (1 s)...');
+                expect(out).toContain('205568 tokens');
+                expect(out).toContain('Context Length de 32768 ou menos');
+            } finally { hang = false; loadedWindow = 0; Object.assign(STREAM_WAITS, normal); }
+        }, 15000);
 
         it('modelo fora do ar no meio da tarefa: espera e segue', async () => {
             reply = (_b, n) => n === 1 ? call('list_directory', { dirPath: project }) : n <= 3 ? { status: 503, error: { message: '503 service unavailable' } } : text('Voltei.');

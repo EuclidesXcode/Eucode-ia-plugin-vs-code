@@ -33,7 +33,7 @@ var __importStar = (this && this.__importStar) || (function () {
     };
 })();
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.ANTHROPIC_VERSION = exports.ANTHROPIC_API_BASE = void 0;
+exports.STREAM_WAITS = exports.ANTHROPIC_VERSION = exports.ANTHROPIC_API_BASE = void 0;
 exports.tryParseJsonChunk = tryParseJsonChunk;
 exports.stripSpecialTokens = stripSpecialTokens;
 exports.describeError = describeError;
@@ -213,7 +213,11 @@ function request(url, method, body, headers, timeoutMs, signal) {
         req.end();
     });
 }
-function requestStream(url, body, headers, signal, onLine) {
+/** Esperas do stream, em ms: ate o 1o token, entre pedacos, e entre avisos de demora. */
+exports.STREAM_WAITS = { first: 900000, idle: 120000, notice: 30000 };
+// Texto, raciocinio ou ferramenta de verdade. O evento inicial, so com o papel, nao conta.
+const FIRST_TOKEN = /"(?:content|reasoning_content|reasoning|arguments|name)"\s*:\s*"[^"]/;
+function requestStream(url, body, headers, signal, onLine, onWaiting) {
     return new Promise((resolve, reject) => {
         if (signal?.aborted) {
             return reject(new Error('ABORTED'));
@@ -239,23 +243,36 @@ function requestStream(url, body, headers, signal, onLine) {
         // intermitente, sempre em prompts maiores. Aqui o timer e RE-ARMADO a
         // cada chunk (inclusive keepalives ": keepalive" que o MLX envia durante
         // o processamento), entao so dispara se o servidor ficar REALMENTE mudo.
-        const IDLE_TIMEOUT_MS = 120000; // 2 min sem NENHUM byte = servidor travado
+        //
+        // Antes do 1o token o silencio e normal: o servidor local le o pedido
+        // inteiro sem mandar nada, e com pouca memoria isso passa de 2 minutos.
+        // Endereco http = servidor local; na nuvem vale sempre o limite curto.
+        const local = parsed.protocol === 'http:';
+        const t0 = Date.now();
+        let started = !local;
+        const notice = local && onWaiting ? setInterval(() => onWaiting(Math.round((Date.now() - t0) / 1000)), exports.STREAM_WAITS.notice) : null;
         let idleTimer = null;
         let settled = false;
-        const clearIdle = () => { if (idleTimer) {
+        const stopNotice = () => { if (notice) {
+            clearInterval(notice);
+        } };
+        const clearTimer = () => { if (idleTimer) {
             clearTimeout(idleTimer);
             idleTimer = null;
         } };
+        const clearIdle = () => { clearTimer(); stopNotice(); };
         const armIdle = (req) => {
-            clearIdle();
+            clearTimer();
+            const wait = started ? exports.STREAM_WAITS.idle : exports.STREAM_WAITS.first;
             idleTimer = setTimeout(() => {
+                stopNotice();
                 if (settled) {
                     return;
                 }
                 settled = true;
                 req.destroy();
-                reject(new Error('Timeout: o modelo ficou mais de 120s sem responder (servidor local travado ou sem memoria?).'));
-            }, IDLE_TIMEOUT_MS);
+                reject(new Error('Timeout: o modelo ficou mais de ' + Math.round(wait / 1000) + 's sem responder (servidor local travado ou sem memoria?).'));
+            }, wait);
         };
         const req = transport.request(options, (res) => {
             armIdle(req);
@@ -311,8 +328,13 @@ function requestStream(url, body, headers, signal, onLine) {
                 onLine(rawLine);
             };
             res.on('data', (chunk) => {
+                const part = chunk.toString('utf8');
+                if (!started && FIRST_TOKEN.test(part)) {
+                    started = true;
+                    stopNotice();
+                }
                 armIdle(req); // atividade recebida (inclui keepalives) → re-arma
-                buf += chunk.toString('utf8');
+                buf += part;
                 const lines = buf.split('\n');
                 buf = lines.pop() ?? '';
                 for (const line of lines) {
@@ -350,6 +372,7 @@ function requestStream(url, body, headers, signal, onLine) {
         } });
         req.write(payload);
         req.end();
+        armIdle(req);
     });
 }
 function get(url, headers, timeoutMs) {
@@ -498,7 +521,9 @@ async function checkAnthropicConnection(apiKey) {
 }
 async function callAI(endpoint, authHeaders, messages, tools, model, signal, onChunk, onLiveTelemetry, 
 // Pede resposta direta, sem raciocinio (LM Studio).
-direct = false) {
+direct = false, 
+// Chamado de tempos em tempos enquanto o servidor local ainda nao comecou a responder.
+onWaiting) {
     const formattedTools = tools.map(t => ({
         type: 'function',
         function: { name: t.name, description: t.description, parameters: t.parameters },
@@ -586,7 +611,7 @@ direct = false) {
                     }
                 }
                 catch { /* malformed chunk */ }
-            });
+            }, onWaiting);
             // Erro sinalizado dentro do stream — propaga para o catch externo,
             // que retorna __INFRA_ERROR__ com a mensagem classificada.
             if (streamError) {
@@ -633,7 +658,7 @@ direct = false) {
         const rawMessage = describeError(error);
         // Modelo ou versao que nao aceita desligar o raciocinio.
         if (direct && !textAcc && /reasoning/i.test(rawMessage)) {
-            return callAI(endpoint, authHeaders, messages, tools, model, signal, onChunk, onLiveTelemetry);
+            return callAI(endpoint, authHeaders, messages, tools, model, signal, onChunk, onLiveTelemetry, false, onWaiting);
         }
         const { reason, userMessage } = classifyApiError(rawMessage);
         console.error('[API] Falha ao chamar o LLM:', { reason, rawMessage, partialLen: textAcc.length });

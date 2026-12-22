@@ -176,12 +176,18 @@ function request(url: string, method: string, body: unknown, headers: Record<str
     });
 }
 
+/** Esperas do stream, em ms: ate o 1o token, entre pedacos, e entre avisos de demora. */
+export const STREAM_WAITS = { first: 900_000, idle: 120_000, notice: 30_000 };
+// Texto, raciocinio ou ferramenta de verdade. O evento inicial, so com o papel, nao conta.
+const FIRST_TOKEN = /"(?:content|reasoning_content|reasoning|arguments|name)"\s*:\s*"[^"]/;
+
 function requestStream(
     url: string,
     body: unknown,
     headers: Record<string, string>,
     signal: AbortSignal | undefined,
-    onLine: (line: string) => void
+    onLine: (line: string) => void,
+    onWaiting?: (seconds: number) => void
 ): Promise<void> {
     return new Promise((resolve, reject) => {
         if (signal?.aborted) { return reject(new Error('ABORTED')); }
@@ -208,18 +214,29 @@ function requestStream(
         // intermitente, sempre em prompts maiores. Aqui o timer e RE-ARMADO a
         // cada chunk (inclusive keepalives ": keepalive" que o MLX envia durante
         // o processamento), entao so dispara se o servidor ficar REALMENTE mudo.
-        const IDLE_TIMEOUT_MS = 120000; // 2 min sem NENHUM byte = servidor travado
+        //
+        // Antes do 1o token o silencio e normal: o servidor local le o pedido
+        // inteiro sem mandar nada, e com pouca memoria isso passa de 2 minutos.
+        // Endereco http = servidor local; na nuvem vale sempre o limite curto.
+        const local = parsed.protocol === 'http:';
+        const t0 = Date.now();
+        let started = !local;
+        const notice = local && onWaiting ? setInterval(() => onWaiting(Math.round((Date.now() - t0) / 1000)), STREAM_WAITS.notice) : null;
         let idleTimer: NodeJS.Timeout | null = null;
         let settled = false;
-        const clearIdle = () => { if (idleTimer) { clearTimeout(idleTimer); idleTimer = null; } };
+        const stopNotice = () => { if (notice) { clearInterval(notice); } };
+        const clearTimer = () => { if (idleTimer) { clearTimeout(idleTimer); idleTimer = null; } };
+        const clearIdle = () => { clearTimer(); stopNotice(); };
         const armIdle = (req: http.ClientRequest) => {
-            clearIdle();
+            clearTimer();
+            const wait = started ? STREAM_WAITS.idle : STREAM_WAITS.first;
             idleTimer = setTimeout(() => {
+                stopNotice();
                 if (settled) { return; }
                 settled = true;
                 req.destroy();
-                reject(new Error('Timeout: o modelo ficou mais de 120s sem responder (servidor local travado ou sem memoria?).'));
-            }, IDLE_TIMEOUT_MS);
+                reject(new Error('Timeout: o modelo ficou mais de ' + Math.round(wait / 1000) + 's sem responder (servidor local travado ou sem memoria?).'));
+            }, wait);
         };
         const req = transport.request(options, (res) => {
             armIdle(req);
@@ -269,8 +286,10 @@ function requestStream(
                 onLine(rawLine);
             };
             res.on('data', (chunk: Buffer) => {
+                const part = chunk.toString('utf8');
+                if (!started && FIRST_TOKEN.test(part)) { started = true; stopNotice(); }
                 armIdle(req); // atividade recebida (inclui keepalives) → re-arma
-                buf += chunk.toString('utf8');
+                buf += part;
                 const lines = buf.split('\n');
                 buf = lines.pop() ?? '';
                 for (const line of lines) { dispatchLine(line); }
@@ -294,6 +313,7 @@ function requestStream(
         req.on('error', (e) => { clearIdle(); if (!settled) { settled = true; reject(e instanceof Error ? e : new Error(String(e))); } });
         req.write(payload);
         req.end();
+        armIdle(req);
     });
 }
 
@@ -448,7 +468,9 @@ export async function callAI(
     onChunk?: (text: string) => void,
     onLiveTelemetry?: (tokens: number, tokensPerSec: number, elapsedMs: number) => void,
     // Pede resposta direta, sem raciocinio (LM Studio).
-    direct: boolean = false
+    direct: boolean = false,
+    // Chamado de tempos em tempos enquanto o servidor local ainda nao comecou a responder.
+    onWaiting?: (seconds: number) => void
 ): Promise<AIResponse> {
     const formattedTools = tools.map(t => ({
         type: 'function',
@@ -528,7 +550,7 @@ export async function callAI(
                         if (tc.function?.arguments) { toolArgsRaw += tc.function.arguments; }
                     }
                 } catch { /* malformed chunk */ }
-            });
+            }, onWaiting);
 
             // Erro sinalizado dentro do stream — propaga para o catch externo,
             // que retorna __INFRA_ERROR__ com a mensagem classificada.
@@ -574,7 +596,7 @@ export async function callAI(
         const rawMessage = describeError(error);
         // Modelo ou versao que nao aceita desligar o raciocinio.
         if (direct && !textAcc && /reasoning/i.test(rawMessage)) {
-            return callAI(endpoint, authHeaders, messages, tools, model, signal, onChunk, onLiveTelemetry);
+            return callAI(endpoint, authHeaders, messages, tools, model, signal, onChunk, onLiveTelemetry, false, onWaiting);
         }
         const { reason, userMessage } = classifyApiError(rawMessage);
         console.error('[API] Falha ao chamar o LLM:', { reason, rawMessage, partialLen: textAcc.length });

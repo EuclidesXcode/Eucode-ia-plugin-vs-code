@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.4.2
+
+- **Correcao: "O modelo demorou demais para responder"** — o Eucode desistia depois de 2 minutos, mesmo com o modelo local ainda lendo o pedido. Agora ele espera ate 15 minutos pelo inicio da resposta, e voce pode parar quando quiser
+- **Aviso de lentidao** — durante a espera, mostra ha quanto tempo o modelo esta lendo o pedido. Se a janela carregada for grande demais para a memoria, diz o tamanho e o que ajustar no LM Studio
+
 ## 1.4.1
 
 - **AUTO de volta a vista** — o botao **Auto** fica na barra da caixa de mensagem: um clique e o agente edita e executa sem pedir aprovacao. Antes estava escondido dentro do botao Dev
