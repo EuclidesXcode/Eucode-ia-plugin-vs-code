@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.2.0
+
+- **NOVO: o agente valida antes de entregar** — depois de alterar codigo, ele roda os testes, a checagem de tipos ou o build do projeto; sem nada disso, executa o que mudou. Se algo falhar, corrige e valida de novo. Se terminar sem validar, a resposta avisa. Da para desligar em Configuracoes > Validar antes de concluir
+- **NOVO: confere a tela com um print** — quando a mudanca e de interface, o agente abre a pagina no Chrome ou Edge instalado, sem janela, tira um print, que fica nas etapas da tarefa, e verifica erros de console e de rede, pagina em branco, imagem quebrada e conteudo cortado. Modelos com visao tambem avaliam o print. Se precisar, sobe o servidor do projeto, com a mesma aprovacao dos comandos, e encerra no fim. So abre `localhost` e arquivos do projeto
+- **NOVO: todo plano vira checklist** — se o modelo escrever o plano no texto e comecar a trabalhar, as etapas viram a lista fixa embaixo. O agente e lembrado de marcar cada item durante a execucao
+- **Correcao: print enviado quebrava na primeira tentativa** — mensagens com imagem iam por um caminho sem ferramentas, e a tentativa do modelo de ler um arquivo aparecia crua no chat (`<|tool_call>call:read_file...`). Agora a imagem segue pelo agente completo, tambem no meio de uma tarefa. Chamadas escritas como texto no formato do Gemma sao reconhecidas, e as cortadas sao refeitas
+- **Correcao: falha momentanea do modelo local encerrava a tarefa** — em erro do servidor, como falta de memoria no LM Studio, o agente tenta de novo ate duas vezes, do ponto em que parou
+- **Correcao: agente girava sem avancar** — depois de uma edicao que nao casava com o arquivo, o modelo relia e reenviava a mesma lista. Agora o erro ja traz o conteudo atual, e reenviar a lista sem mudanca devolve o proximo passo
+- **Correcao: AUTO insistia em build que nao existe** — em projeto sem teste nem build, o agente era cobrado varias vezes. Instalar um pacote com "test" no nome tambem deixou de contar como teste
+
 ## 1.1.1
 
 - **Checklist fixo embaixo** — a lista de tarefas fica presa logo acima da caixa de mensagem enquanto o agente trabalha, com a contagem do que ja foi feito. Clicar no titulo recolhe a lista. No fim, ela vai para a conversa, junto da resposta

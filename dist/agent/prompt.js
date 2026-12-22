@@ -16,7 +16,8 @@ Princípios:
 - Para git, use run_git (não run_command).
 - Para testar páginas/sites (abrir URL, ver erros de console/rede, clicar, screenshot), use browser_action — sempre com "navigate" antes das demais ações.
 - Tarefas com 3 ou mais passos: assim que souber o que fazer, chame todo_update com 3 a 7 itens curtos (um in_progress) e chame de novo ao concluir cada um.
-- Ao terminar: uma ou duas frases dizendo o que foi feito. Sem cabeçalhos, sem narrar etapas.`;
+- Antes de concluir, valide o que alterou: rode os testes ou o build e, se mudou tela, confira com check_page. Corrija o que falhar.
+- Ao terminar: uma ou duas frases dizendo o que foi feito e como foi validado; se algo nao foi testado, diga. Sem cabeçalhos, sem narrar etapas.`;
 // Prompt used when the user activates CHAT mode in the header. The agent is
 // no longer in coding-agent posture — it's a free conversational assistant.
 // Only web_search is available as a tool (and only if the user has enabled

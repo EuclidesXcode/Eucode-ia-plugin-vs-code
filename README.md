@@ -16,6 +16,7 @@ O Eucode IA e um agente autonomo com acesso ao seu workspace e, com a sua permis
 - **Web search** — pesquisa documentacao e erros desconhecidos sem sair do chat
 - **Executa comandos** — build, testes, instalacao de dependencias, servidores
 - **Analisa imagens** — screenshots, diagramas, wireframes
+- **Valida antes de entregar** — roda os testes ou o build e, se mexeu em tela, abre no navegador, tira um print e confere
 - **Checklist de tarefas ao vivo** — mostra a lista e, embaixo, o que esta sendo feito agora; um clique abre todas as etapas
 - **Mensagens no meio da tarefa** — escreva a qualquer momento: o agente considera na etapa seguinte
 - **Tarefas grandes em modelos pequenos** — etapas antigas sao resumidas quando a janela enche
@@ -542,6 +543,10 @@ Com o [Claude Code](https://code.claude.com) ou o [Codex](https://developers.ope
 
 O Eucode IA nao tem vinculo com a Anthropic nem com a OpenAI.
 
+### Validacao antes de concluir
+
+Depois de alterar codigo, o agente so encerra apos rodar os testes ou o build do projeto. Se mudou interface, abre a tela no Chrome, Edge ou Chromium instalado, com um perfil temporario e sem janela, e confere o print. A avaliacao visual depende de um modelo que leia imagens; sem ele, valem as verificacoes de erro, pagina em branco e conteudo cortado. Se nao der para validar, a resposta diz o que faltou. Para desligar: **Configuracoes > Validar antes de concluir**.
+
 ### Assinatura nos commits
 
 Commits feitos pelo agente com `git commit -m` terminam assim, e o cartao de aprovacao ja mostra o texto final:
@@ -575,6 +580,7 @@ Cada ferramenta pode ser habilitada ou desabilitada individualmente nas configur
 | `run_command` | Executa comandos no terminal com aprovacao dinamica |
 | `run_git` | Operacoes git com controle de seguranca por categoria |
 | `web_search` | Pesquisa na web via DuckDuckGo sem chave de API |
+| `check_page` | Abre uma tela local no Chrome ou Edge, tira um print e confere erros e visual |
 | `todo_update` | Atualiza o checklist de progresso visivel no chat |
 | `recall` | Consulta de novo a saida completa de uma etapa anterior da tarefa |
 | `use_skill` | Carrega as instrucoes de uma skill e le os arquivos de apoio dela |

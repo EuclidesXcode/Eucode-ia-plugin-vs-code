@@ -44,7 +44,7 @@ describe('continuidade, contexto e acesso ao computador', () => {
     afterEach(() => fs.rmSync(base, { recursive: true, force: true }));
 
     function run(prompt: string, o: { decision?: string; auto?: boolean; budget?: number; roots?: string[] } = {}) {
-        let inject!: (m: string) => void;
+        let inject!: (m: { text: string }) => void;
         const confirm = jest.fn(async (_r: any) => (o.decision ?? 'once') as any);
         const write = jest.fn(async (_r: any) => true);
         const status: string[] = [], todos: any[] = [];
@@ -53,7 +53,7 @@ describe('continuidade, contexto e acesso ao computador', () => {
             'm', !!o.auto, undefined, h => { inject = h; }, 'lmstudio', undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined,
             'sessao', false, 50, false, 'chroma', undefined, undefined, o.budget ?? 8192, undefined, undefined, undefined, o.roots ?? [project]
         );
-        return { done, confirm, write, status, todos, inject: (m: string) => inject(m) };
+        return { done, confirm, write, status, todos, inject: (m: string) => inject({ text: m }) };
     }
     const all = (i: number) => JSON.stringify(requests[i].messages);
 
@@ -155,7 +155,7 @@ describe('continuidade, contexto e acesso ao computador', () => {
     });
 
     it('lista em formatos que modelos pequenos enviam', () => {
-        expect(parseTodos('[{"task":"A","status":"done"},"B"]')).toEqual([{ content: 'A', status: 'completed' }, { content: 'B', status: 'pending' }]);
+        expect(parseTodos('[{"task":"A","status":"done"},"B"]')).toEqual([{ content: 'A', status: 'completed' }, { content: 'B', status: 'in_progress' }]);
         expect(parseTodos('nada')).toEqual([]);
     });
 

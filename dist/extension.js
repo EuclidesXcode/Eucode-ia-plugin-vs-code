@@ -39,12 +39,10 @@ const vscode = __importStar(require("vscode"));
 const fs = __importStar(require("fs"));
 const path = __importStar(require("path"));
 const api_client_1 = require("./services/api-client");
-const history_service_1 = require("./services/history-service");
 const HistoryManagerService_1 = require("./services/HistoryManagerService");
 const context_1 = require("./workspace/context");
 const cli_helper_1 = require("./services/cli-helper");
 const loop_1 = require("./agent/loop");
-const prompt_1 = require("./agent/prompt");
 const settings_1 = require("./config/settings");
 const inline_completion_provider_1 = require("./providers/inline-completion-provider");
 const fix_code_action_provider_1 = require("./providers/fix-code-action-provider");
@@ -227,7 +225,7 @@ class EucodeViewProvider {
             // post a synthetic user_input message to the webview so the regular
             // flow takes over (renders the bubble, hits the LLM, etc).
             if (this._injectMessage) {
-                this._injectMessage(text);
+                this._injectMessage({ text });
             }
             else {
                 webviewView.webview.postMessage({ command: 'voice_text_received', text, source });
@@ -388,6 +386,7 @@ class EucodeViewProvider {
                     cliHelperName: this._settings.cliHelperName,
                     cliDetected: (await (0, cli_helper_1.detectCliHelpers)()).map(h => h.label),
                     signCommits: this._settings.signCommits,
+                    verifyBeforeDone: this._settings.verifyBeforeDone,
                     signCommitsSkip: this._settings.signCommitsSkip,
                     hybridEnabled: this._settings.hybridEnabled,
                     supportProvider: this._settings.supportProvider,
@@ -466,6 +465,7 @@ class EucodeViewProvider {
                     ragEmbedModel: message.ragEmbedModel ?? this._settings.ragEmbedModel,
                     cliHelperMode: message.cliHelperMode ?? this._settings.cliHelperMode,
                     cliHelperName: message.cliHelperName ?? this._settings.cliHelperName,
+                    verifyBeforeDone: message.verifyBeforeDone ?? this._settings.verifyBeforeDone,
                     signCommits: message.signCommits ?? this._settings.signCommits,
                     signCommitsSkip: message.signCommitsSkip ?? this._settings.signCommitsSkip,
                     hybridEnabled: message.hybridEnabled ?? this._settings.hybridEnabled,
@@ -762,11 +762,12 @@ class EucodeViewProvider {
             const userMode = message.chatMode ? 'chat' : 'dev';
             if (this._busy) {
                 this._sessionHistory = this._historyManager.append(this._sessionHistory, { role: 'user', content: message.text, timestamp: Date.now(), mode: userMode });
+                const input = { text: message.text, image: message.image ?? undefined };
                 if (this._injectMessage) {
-                    this._injectMessage(message.text);
+                    this._injectMessage(input);
                 }
                 else {
-                    this._earlyMessages.push(message.text);
+                    this._earlyMessages.push(input);
                 }
                 return;
             }
@@ -791,117 +792,110 @@ class EucodeViewProvider {
                     activeModel = this._settings.model || constants_1.DEFAULT_MODEL;
                 }
                 let response;
-                if (message.image?.base64) {
-                    notify('Analisando imagem...');
-                    const historySummary = (0, history_service_1.buildHistorySummary)(this._sessionHistory.slice(0, -1));
-                    const systemWithHistory = [prompt_1.SYSTEM_PROMPT, this._skills.instructionsFor(message.text, 8000), historySummary].filter(Boolean).join('\n\n');
-                    response = await (0, api_client_1.callAIWithVision)(endpoint, authHeaders, message.text, message.image.base64, message.image.mimeType, systemWithHistory, activeModel);
-                    this._sessionHistory = this._historyManager.append(this._sessionHistory, { role: 'assistant', content: response, timestamp: Date.now(), hasImage: true, imageSummary: response.slice(0, 300), mode: userMode });
+                // CHAT mode skips workspace mapping entirely — no "Mapeando workspace",
+                // no "Abertos no editor", no diagnostics. The conversation is meant
+                // to be free-form and not tied to the project.
+                const isChat = userMode === 'chat';
+                if (!isChat) {
+                    notify('Mapeando workspace...');
                 }
-                else {
-                    // CHAT mode skips workspace mapping entirely — no "Mapeando workspace",
-                    // no "Abertos no editor", no diagnostics. The conversation is meant
-                    // to be free-form and not tied to the project.
-                    const isChat = userMode === 'chat';
-                    if (!isChat) {
-                        notify('Mapeando workspace...');
-                    }
-                    const ctx = isChat
-                        ? { openFiles: [], contextBlock: '', roots: [] }
-                        : (0, context_1.collectWorkspaceContext)();
-                    if (!isChat && ctx.openFiles.length > 0) {
-                        notify(`Abertos no editor: ${ctx.openFiles.map(f => f.name).join(', ')}`);
-                    }
-                    // Inclui diagnósticos do editor no bloco de contexto quando houver
-                    const diagnosticsBlock = isChat ? '' : (0, context_1.collectDiagnostics)();
-                    const fullContextBlock = [ctx.contextBlock, diagnosticsBlock].filter(Boolean).join('\n\n');
-                    if (!isChat) {
-                        await this._mcp.refresh(MCP_WAIT_MS);
-                        const { servers, errors } = this._mcp.getStatus();
-                        const down = servers.filter(s => s.state === 'error').map(s => s.name);
-                        if (down.length > 0) {
-                            notify(`MCP sem conexao: ${down.join(', ')}`);
-                        }
-                        if (errors.length > 0) {
-                            notify(`MCP: ${errors[0]}`);
-                        }
-                    }
-                    const defaultCwd = (0, context_1.getDefaultCwd)(ctx.roots);
-                    const notifyCommandStart = (cmd) => webviewView.webview.postMessage({ command: 'command_start', cmd });
-                    const notifyCommandOutput = (chunk) => webviewView.webview.postMessage({ command: 'command_output', chunk });
-                    const notifyCommandEnd = (exitCode) => webviewView.webview.postMessage({ command: 'command_end', exitCode });
-                    const notifyStatus = (s) => {
-                        notify(s);
-                        if (s.toLowerCase().includes('aguardando sua resposta')) {
-                            notifyUser('Processo rodando — aguardando sua resposta no chat', ['Abrir chat']);
-                        }
-                    };
-                    this._abortController = new AbortController();
-                    this._injectMessage = null;
-                    webviewView.webview.postMessage({ command: 'agent_running', running: true });
-                    const notifyStreamChunk = (text) => webviewView.webview.postMessage({ command: 'stream_chunk', text });
-                    const notifyTelemetry = (metrics) => webviewView.webview.postMessage({ command: 'telemetry', ...metrics });
-                    const notifyLiveTelemetry = (tokens, tokensPerSec, elapsedMs) => webviewView.webview.postMessage({ command: 'live_telemetry', tokens, tokensPerSec, elapsedMs });
-                    // Open the file the agent just wrote/edited in the editor so the
-                    // user sees the change live. Throttled per path — repeated touches
-                    // to the same file in quick succession only open once.
-                    const recentlyOpened = new Map();
-                    const openFileInEditor = (absolutePath) => {
-                        const now = Date.now();
-                        const last = recentlyOpened.get(absolutePath) || 0;
-                        if (now - last < 1500) {
-                            return;
-                        }
-                        recentlyOpened.set(absolutePath, now);
-                        vscode.workspace.openTextDocument(absolutePath).then(doc => vscode.window.showTextDocument(doc, { preview: false, preserveFocus: true }), () => { });
-                    };
-                    // Hybrid: when toggled on AND a key is configured, ship support
-                    // config + activity callback to the loop.
-                    const hybridConfig = (message.hybridMode && this._settings.supportApiKey)
-                        ? {
-                            enabled: true,
-                            provider: this._settings.supportProvider,
-                            apiKey: this._settings.supportApiKey,
-                            model: this._settings.supportModel,
-                        }
-                        : undefined;
-                    const notifyHybridActivity = (evt) => webviewView.webview.postMessage({ command: 'hybrid_activity', ...evt });
-                    // Janela de contexto: a do usuario; senao a que o servidor local
-                    // carregou; senao o padrao do provedor.
-                    const configured = this._settings.contextTokenBudget;
-                    const contextBudget = (0, constants_1.clampContextBudget)(configured > 0
-                        ? configured
-                        : await (0, api_client_1.detectContextWindow)(this._settings.provider, endpoint, authHeaders, activeModel)
-                            ?? (0, constants_1.defaultContextBudgetForProvider)(this._settings.provider));
-                    const { cliHelperMode, cliHelperName } = this._settings;
-                    const cli = cliHelperMode === 'off' || userMode === 'chat' || !vscode.workspace.isTrusted ? undefined
-                        : (await (0, cli_helper_1.detectCliHelpers)()).find(h => cliHelperName === 'any' || h.name === cliHelperName);
-                    response = await (0, loop_1.runAgentLoop)(message.text, fullContextBlock, defaultCwd, endpoint, authHeaders, this._sessionHistory, notifyStatus, notifyCommandStart, notifyCommandOutput, notifyCommandEnd, makeConfirmWrite(), makeConfirmCommand(), getDiagnostics, makeTodoUpdate(), activeModel, !!message.autoMode, this._abortController.signal, (handler) => {
-                        this._injectMessage = handler;
-                        this._earlyMessages.splice(0).forEach(handler);
-                    }, this._settings.provider, this._settings.apiKey, this._settings.enabledTools, notifyStreamChunk, notifyTelemetry, this._settings.ragEnabled ? this._settings.ragEndpoint : undefined, this._settings.ragEnabled ? this._settings.ragCollection : undefined, notifyLiveTelemetry, openFileInEditor, hybridConfig, notifyHybridActivity, this._historyManager.getActiveId(), !!message.chatMode, this._settings.hybridIntensity, this._settings.projectIntelEnabled, this._settings.ragProvider, this._settings.ragEnabled ? this._settings.ragEmbedHost : undefined, this._settings.ragEnabled ? this._settings.ragEmbedModel : undefined, contextBudget, (name, toolArgs, output, success) => webviewView.webview.postMessage({ command: 'tool_result', name, args: toolArgs, output, success }), this._mcp, this._skills.access(() => webviewView.webview.postMessage(this._skills.state())), ctx.roots, {
-                        signSkip: this._settings.signCommits ? this._settings.signCommitsSkip : null,
-                        cliHelper: cli ? { cli, ask: this._settings.cliHelperMode === 'ask' } : undefined,
-                    });
-                    this._abortController = null;
-                    this._injectMessage = null;
-                    webviewView.webview.postMessage({ command: 'agent_running', running: false });
-                    if (response && !response.startsWith('[INTERROMPIDO]')) {
-                        notifyUser('Tarefa concluida', ['Abrir chat']);
-                    }
-                    // [CONTINUE_BUTTON] e um sentinel de UI (o webview usa pra desenhar o
-                    // botao "Continuar") sem NENHUM significado para o modelo. Ele nunca
-                    // pode ir pro historico: buildMessagesFromHistory() reinjeta o texto
-                    // salvo aqui como contexto nas proximas rodadas, e um modelo local
-                    // pequeno que ve seu proprio turno anterior terminando nesse token
-                    // passa a imita-lo — leva a um loop degenerado repetindo a mesma
-                    // frase + "[CONTINUE_BUTTON]" ate esgotar os passos.
-                    const forHistory = response.replace(/\n*\[CONTINUE_BUTTON\]\s*$/, '');
-                    // Truncate long responses before saving to history to avoid inflating future prompts.
-                    const maxHistory = Math.min(4000, Math.max(400, Math.floor(contextBudget * 0.2)));
-                    const historySummary = forHistory.length > maxHistory ? forHistory.slice(0, maxHistory) + '...' : forHistory;
-                    this._sessionHistory = this._historyManager.append(this._sessionHistory, { role: 'assistant', content: historySummary, timestamp: Date.now(), mode: userMode });
+                const ctx = isChat
+                    ? { openFiles: [], contextBlock: '', roots: [] }
+                    : (0, context_1.collectWorkspaceContext)();
+                if (!isChat && ctx.openFiles.length > 0) {
+                    notify(`Abertos no editor: ${ctx.openFiles.map(f => f.name).join(', ')}`);
                 }
+                // Inclui diagnósticos do editor no bloco de contexto quando houver
+                const diagnosticsBlock = isChat ? '' : (0, context_1.collectDiagnostics)();
+                const fullContextBlock = [ctx.contextBlock, diagnosticsBlock].filter(Boolean).join('\n\n');
+                if (!isChat) {
+                    await this._mcp.refresh(MCP_WAIT_MS);
+                    const { servers, errors } = this._mcp.getStatus();
+                    const down = servers.filter(s => s.state === 'error').map(s => s.name);
+                    if (down.length > 0) {
+                        notify(`MCP sem conexao: ${down.join(', ')}`);
+                    }
+                    if (errors.length > 0) {
+                        notify(`MCP: ${errors[0]}`);
+                    }
+                }
+                const defaultCwd = (0, context_1.getDefaultCwd)(ctx.roots);
+                const notifyCommandStart = (cmd) => webviewView.webview.postMessage({ command: 'command_start', cmd });
+                const notifyCommandOutput = (chunk) => webviewView.webview.postMessage({ command: 'command_output', chunk });
+                const notifyCommandEnd = (exitCode) => webviewView.webview.postMessage({ command: 'command_end', exitCode });
+                const notifyStatus = (s) => {
+                    notify(s);
+                    if (s.toLowerCase().includes('aguardando sua resposta')) {
+                        notifyUser('Processo rodando — aguardando sua resposta no chat', ['Abrir chat']);
+                    }
+                };
+                this._abortController = new AbortController();
+                this._injectMessage = null;
+                webviewView.webview.postMessage({ command: 'agent_running', running: true });
+                const notifyStreamChunk = (text) => webviewView.webview.postMessage({ command: 'stream_chunk', text });
+                const notifyTelemetry = (metrics) => webviewView.webview.postMessage({ command: 'telemetry', ...metrics });
+                const notifyLiveTelemetry = (tokens, tokensPerSec, elapsedMs) => webviewView.webview.postMessage({ command: 'live_telemetry', tokens, tokensPerSec, elapsedMs });
+                // Open the file the agent just wrote/edited in the editor so the
+                // user sees the change live. Throttled per path — repeated touches
+                // to the same file in quick succession only open once.
+                const recentlyOpened = new Map();
+                const openFileInEditor = (absolutePath) => {
+                    const now = Date.now();
+                    const last = recentlyOpened.get(absolutePath) || 0;
+                    if (now - last < 1500) {
+                        return;
+                    }
+                    recentlyOpened.set(absolutePath, now);
+                    vscode.workspace.openTextDocument(absolutePath).then(doc => vscode.window.showTextDocument(doc, { preview: false, preserveFocus: true }), () => { });
+                };
+                // Hybrid: when toggled on AND a key is configured, ship support
+                // config + activity callback to the loop.
+                const hybridConfig = (message.hybridMode && this._settings.supportApiKey)
+                    ? {
+                        enabled: true,
+                        provider: this._settings.supportProvider,
+                        apiKey: this._settings.supportApiKey,
+                        model: this._settings.supportModel,
+                    }
+                    : undefined;
+                const notifyHybridActivity = (evt) => webviewView.webview.postMessage({ command: 'hybrid_activity', ...evt });
+                // Janela de contexto: a do usuario; senao a que o servidor local
+                // carregou; senao o padrao do provedor.
+                const configured = this._settings.contextTokenBudget;
+                const contextBudget = (0, constants_1.clampContextBudget)(configured > 0
+                    ? configured
+                    : await (0, api_client_1.detectContextWindow)(this._settings.provider, endpoint, authHeaders, activeModel)
+                        ?? (0, constants_1.defaultContextBudgetForProvider)(this._settings.provider));
+                const { cliHelperMode, cliHelperName } = this._settings;
+                const cli = cliHelperMode === 'off' || userMode === 'chat' || !vscode.workspace.isTrusted ? undefined
+                    : (await (0, cli_helper_1.detectCliHelpers)()).find(h => cliHelperName === 'any' || h.name === cliHelperName);
+                response = await (0, loop_1.runAgentLoop)(message.text, fullContextBlock, defaultCwd, endpoint, authHeaders, this._sessionHistory, notifyStatus, notifyCommandStart, notifyCommandOutput, notifyCommandEnd, makeConfirmWrite(), makeConfirmCommand(), getDiagnostics, makeTodoUpdate(), activeModel, !!message.autoMode, this._abortController.signal, (handler) => {
+                    this._injectMessage = handler;
+                    this._earlyMessages.splice(0).forEach(handler);
+                }, this._settings.provider, this._settings.apiKey, this._settings.enabledTools, notifyStreamChunk, notifyTelemetry, this._settings.ragEnabled ? this._settings.ragEndpoint : undefined, this._settings.ragEnabled ? this._settings.ragCollection : undefined, notifyLiveTelemetry, openFileInEditor, hybridConfig, notifyHybridActivity, this._historyManager.getActiveId(), !!message.chatMode, this._settings.hybridIntensity, this._settings.projectIntelEnabled, this._settings.ragProvider, this._settings.ragEnabled ? this._settings.ragEmbedHost : undefined, this._settings.ragEnabled ? this._settings.ragEmbedModel : undefined, contextBudget, (name, toolArgs, output, success, image) => webviewView.webview.postMessage({ command: 'tool_result', name, args: toolArgs, output, success, image }), this._mcp, this._skills.access(() => webviewView.webview.postMessage(this._skills.state())), ctx.roots, {
+                    image: message.image?.base64 ? message.image : undefined,
+                    verify: this._settings.verifyBeforeDone,
+                    signSkip: this._settings.signCommits ? this._settings.signCommitsSkip : null,
+                    cliHelper: cli ? { cli, ask: this._settings.cliHelperMode === 'ask' } : undefined,
+                });
+                this._abortController = null;
+                this._injectMessage = null;
+                webviewView.webview.postMessage({ command: 'agent_running', running: false });
+                if (response && !response.startsWith('[INTERROMPIDO]')) {
+                    notifyUser('Tarefa concluida', ['Abrir chat']);
+                }
+                // [CONTINUE_BUTTON] e um sentinel de UI (o webview usa pra desenhar o
+                // botao "Continuar") sem NENHUM significado para o modelo. Ele nunca
+                // pode ir pro historico: buildMessagesFromHistory() reinjeta o texto
+                // salvo aqui como contexto nas proximas rodadas, e um modelo local
+                // pequeno que ve seu proprio turno anterior terminando nesse token
+                // passa a imita-lo — leva a um loop degenerado repetindo a mesma
+                // frase + "[CONTINUE_BUTTON]" ate esgotar os passos.
+                const forHistory = response.replace(/\n*\[CONTINUE_BUTTON\]\s*$/, '');
+                // Truncate long responses before saving to history to avoid inflating future prompts.
+                const maxHistory = Math.min(4000, Math.max(400, Math.floor(contextBudget * 0.2)));
+                const historySummary = forHistory.length > maxHistory ? forHistory.slice(0, maxHistory) + '...' : forHistory;
+                this._sessionHistory = this._historyManager.append(this._sessionHistory, { role: 'assistant', content: historySummary, timestamp: Date.now(), mode: userMode });
                 webviewView.webview.postMessage({ command: 'agent_response', text: response, mode: userMode });
             }
             catch (e) {
@@ -913,8 +907,8 @@ class EucodeViewProvider {
                 this._busy = false;
                 this._injectMessage = null;
                 this._abortController = null;
-                // So sobra algo aqui em pedidos com imagem, que nao tem etapas.
-                const leftover = this._earlyMessages.splice(0).join('\n');
+                // So sobra algo aqui se a tarefa falhou antes de comecar.
+                const leftover = this._earlyMessages.splice(0).map(m => m.text).join('\n');
                 if (leftover) {
                     webviewView.webview.postMessage({ command: 'voice_text_received', text: leftover });
                 }

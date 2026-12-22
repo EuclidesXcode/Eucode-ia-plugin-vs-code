@@ -371,6 +371,7 @@
         .todo-card { border: 1px solid var(--border); border-radius: 9px; width: 100%; margin: 8px 0; padding: 8px 0; }
         .todo-header { padding: 2px 12px 6px; font-weight: 600; line-height: 1.45; }
         /* Enquanto a tarefa roda, a lista fica presa acima da caixa de mensagem. */
+        .tl-toolcard-shot { grid-column: 1 / -1; display: block; max-height: 420px; margin: 8px; max-width: calc(100% - 16px); border: 1px solid var(--border); border-radius: 6px; }
         #todo-dock:empty { display: none; }
         #todo-dock .todo-card { margin: 0 0 8px; padding: 4px 0; background: var(--vscode-editorWidget-background, var(--vscode-sideBar-background)); }
         #todo-dock .todo-header { display: flex; align-items: center; gap: 8px; width: 100%; padding: 4px 12px; background: none; border: none; color: inherit; font: inherit; font-weight: 600; text-align: left; cursor: pointer; }
@@ -701,6 +702,16 @@
                 <option value="codex">Codex</option>
             </select>
             <div class="config-hint" style="margin-top:6px;">O agente local entrega ao Claude Code ou ao Codex as partes pesadas, ou pede ajuda quando trava. O codigo necessario sai do computador e conta no uso da sua conta. Os arquivos do projeto sao alterados sem mostrar o diff.</div>
+        </div>
+        <div class="config-section">
+            <div class="config-label" style="display:flex;align-items:center;justify-content:space-between;">
+                Validar antes de concluir
+                <label class="switch" style="margin-left:auto">
+                    <input type="checkbox" id="config-verify">
+                    <span class="slider"></span>
+                </label>
+            </div>
+            <div class="config-hint" style="margin-top:6px;">Depois de alterar codigo, o agente roda os testes ou o build. Se mexeu em tela, abre no Chrome ou Edge, tira um print e confere.</div>
         </div>
         <div class="config-section">
             <div class="config-label" style="display:flex;align-items:center;justify-content:space-between;">
@@ -1827,6 +1838,7 @@
 
         const configCliMode = document.getElementById('config-cli-mode');
         const configCliName = document.getElementById('config-cli-name');
+        const configVerify = document.getElementById('config-verify');
         const configSignCommits = document.getElementById('config-sign-commits');
         const configSignSkip = document.getElementById('config-sign-skip');
         const configHybridEnabled = document.getElementById('config-hybrid-enabled');
@@ -2121,6 +2133,7 @@
                 document.getElementById('config-cli-hint').textContent = savedSettings.cliDetected?.length
                     ? `Encontrado nesta maquina: ${savedSettings.cliDetected.join(' e ')}.`
                     : 'Nenhum encontrado nesta maquina. Instale o Claude Code ou o Codex para usar.';
+                configVerify.checked = savedSettings.verifyBeforeDone !== false;
                 configSignCommits.checked = savedSettings.signCommits !== false;
                 configSignSkip.value = savedSettings.signCommitsSkip || '';
                 configHybridEnabled.checked = !!savedSettings.hybridEnabled;
@@ -2193,6 +2206,7 @@
                 ragEmbedModel: configRagEmbedModel.value.trim(),
                 cliHelperMode: configCliMode.value,
                 cliHelperName: configCliName.value,
+                verifyBeforeDone: configVerify.checked,
                 signCommits: configSignCommits.checked,
                 signCommitsSkip: configSignSkip.value.trim(),
                 hybridEnabled: configHybridEnabled.checked,
@@ -3231,7 +3245,7 @@
             } else if (typeof msg.command === 'string' && msg.command.startsWith('skills_')) {
                 handleSkillsMessage(msg);
             } else if (msg.command === 'load_config') {
-                savedSettings = { provider: msg.provider, apiHost: msg.apiHost, apiKey: msg.apiKey || '', model: msg.model || '', enabledTools: msg.enabledTools || ALL_TOOLS.map(t => t.name), ragEnabled: !!msg.ragEnabled, ragProvider: msg.ragProvider || 'chroma', ragEndpoint: msg.ragEndpoint || 'http://localhost:8000', ragCollection: msg.ragCollection || 'eucode', ragEmbedHost: msg.ragEmbedHost || 'http://localhost:1234', ragEmbedModel: msg.ragEmbedModel || '', cliHelperMode: msg.cliHelperMode, cliHelperName: msg.cliHelperName, cliDetected: msg.cliDetected || [], signCommits: msg.signCommits, signCommitsSkip: msg.signCommitsSkip, hybridEnabled: !!msg.hybridEnabled, supportProvider: msg.supportProvider || 'anthropic', supportApiKey: msg.supportApiKey || '', supportModel: msg.supportModel || '', inlineCompletionEnabled: !!msg.inlineCompletionEnabled, fixWithEucodeEnabled: !!msg.fixWithEucodeEnabled, customCommandsScope: msg.customCommandsScope || 'workspace', hybridIntensity: [25,50,75,100].includes(msg.hybridIntensity) ? msg.hybridIntensity : 50, projectIntelEnabled: msg.projectIntelEnabled !== false, contextTokenBudget: (typeof msg.contextTokenBudget === 'number' ? msg.contextTokenBudget : 0), jarvisEnabled: !!msg.jarvisEnabled, jarvisAutoSpeak: msg.jarvisAutoSpeak !== false, jarvisTtsVoice: msg.jarvisTtsVoice || '', jarvisTtsRate: msg.jarvisTtsRate || 1.03, whisperEndpoint: msg.whisperEndpoint || 'http://localhost:1234', whisperModel: msg.whisperModel || 'whisper-1', whisperLanguage: msg.whisperLanguage || 'pt', voiceServerEnabled: !!msg.voiceServerEnabled, voiceServerPort: msg.voiceServerPort || 9876, voiceServerExposeNetwork: !!msg.voiceServerExposeNetwork, micDeviceIndex: msg.micDeviceIndex || '', wakeWordEnabled: !!msg.wakeWordEnabled, wakeWord: msg.wakeWord || 'eucode' };
+                savedSettings = { provider: msg.provider, apiHost: msg.apiHost, apiKey: msg.apiKey || '', model: msg.model || '', enabledTools: msg.enabledTools || ALL_TOOLS.map(t => t.name), ragEnabled: !!msg.ragEnabled, ragProvider: msg.ragProvider || 'chroma', ragEndpoint: msg.ragEndpoint || 'http://localhost:8000', ragCollection: msg.ragCollection || 'eucode', ragEmbedHost: msg.ragEmbedHost || 'http://localhost:1234', ragEmbedModel: msg.ragEmbedModel || '', cliHelperMode: msg.cliHelperMode, cliHelperName: msg.cliHelperName, cliDetected: msg.cliDetected || [], verifyBeforeDone: msg.verifyBeforeDone, signCommits: msg.signCommits, signCommitsSkip: msg.signCommitsSkip, hybridEnabled: !!msg.hybridEnabled, supportProvider: msg.supportProvider || 'anthropic', supportApiKey: msg.supportApiKey || '', supportModel: msg.supportModel || '', inlineCompletionEnabled: !!msg.inlineCompletionEnabled, fixWithEucodeEnabled: !!msg.fixWithEucodeEnabled, customCommandsScope: msg.customCommandsScope || 'workspace', hybridIntensity: [25,50,75,100].includes(msg.hybridIntensity) ? msg.hybridIntensity : 50, projectIntelEnabled: msg.projectIntelEnabled !== false, contextTokenBudget: (typeof msg.contextTokenBudget === 'number' ? msg.contextTokenBudget : 0), jarvisEnabled: !!msg.jarvisEnabled, jarvisAutoSpeak: msg.jarvisAutoSpeak !== false, jarvisTtsVoice: msg.jarvisTtsVoice || '', jarvisTtsRate: msg.jarvisTtsRate || 1.03, whisperEndpoint: msg.whisperEndpoint || 'http://localhost:1234', whisperModel: msg.whisperModel || 'whisper-1', whisperLanguage: msg.whisperLanguage || 'pt', voiceServerEnabled: !!msg.voiceServerEnabled, voiceServerPort: msg.voiceServerPort || 9876, voiceServerExposeNetwork: !!msg.voiceServerExposeNetwork, micDeviceIndex: msg.micDeviceIndex || '', wakeWordEnabled: !!msg.wakeWordEnabled, wakeWord: msg.wakeWord || 'eucode' };
                 customCommandsScope = savedSettings.customCommandsScope;
                 jlog('load_config recebido | jarvisEnabled =', savedSettings.jarvisEnabled,
                     '| whisperEndpoint =', savedSettings.whisperEndpoint);
@@ -3281,6 +3295,7 @@
                 savedSettings.ragEmbedModel = configRagEmbedModel.value.trim();
                 savedSettings.cliHelperMode = configCliMode.value;
                 savedSettings.cliHelperName = configCliName.value;
+                savedSettings.verifyBeforeDone = configVerify.checked;
                 savedSettings.signCommits = configSignCommits.checked;
                 savedSettings.signCommitsSkip = configSignSkip.value.trim();
                 savedSettings.hybridEnabled = configHybridEnabled.checked;
@@ -3329,7 +3344,7 @@
             } else if (msg.command === 'command_end') {
                 finalizeTerminal(msg.exitCode !== 0);
             } else if (msg.command === 'tool_result') {
-                renderToolResult(msg.name, msg.args, msg.output, msg.success);
+                renderToolResult(msg.name, msg.args, msg.output, msg.success, msg.image);
             } else if (msg.command === 'confirm_write') {
                 clearStatus();
                 appendConfirmCard(msg.id, msg.filePath, msg.before, msg.after);
@@ -4256,7 +4271,7 @@
                 .join('\n');
         }
 
-        function renderToolResult(name, args, output, success) {
+        function renderToolResult(name, args, output, success, image) {
             if (name === 'todo_update') { return; } // ja aparece como lista
             const timeline = getTimeline();
             if (!timeline) { return; }
@@ -4303,6 +4318,15 @@
             body.appendChild(inBox);
             body.appendChild(outLabel);
             body.appendChild(outBox);
+            if (image) {
+                const shot = document.createElement('img');
+                shot.className = 'tl-toolcard-shot';
+                shot.alt = 'Print da tela conferida';
+                shot.src = `data:image/jpeg;base64,${image}`;
+                body.insertBefore(shot, outLabel);
+                card.classList.remove('collapsed');
+                toggle.textContent = 'expand_more';
+            }
             card.appendChild(header);
             card.appendChild(body);
 

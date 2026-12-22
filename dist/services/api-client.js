@@ -40,11 +40,11 @@ exports.describeError = describeError;
 exports.classifyApiError = classifyApiError;
 exports.checkConnection = checkConnection;
 exports.detectContextWindow = detectContextWindow;
+exports.modelIsBlind = modelIsBlind;
 exports.resolveModelId = resolveModelId;
 exports.checkAnthropicConnection = checkAnthropicConnection;
 exports.callAI = callAI;
 exports.callAnthropicAI = callAnthropicAI;
-exports.callAIWithVision = callAIWithVision;
 const https = __importStar(require("https"));
 const http = __importStar(require("http"));
 // Tolerantly parses a JSON chunk that may have junk appended (a second
@@ -136,14 +136,15 @@ function classifyApiError(rawMessage) {
     if (/\b401\b|\b403\b|unauthorized|forbidden|invalid api key|authentication/.test(m)) {
         return { reason: 'auth', userMessage: 'API key invalida ou sem permissao. Verifique a configuracao do provedor.' };
     }
+    // Antes de timeout e conexao: o motor do LM Studio caiu, mas o servidor responde.
+    if (/compute error|engine protocol|predict stream|out of memory|oom|failed to (load|run) model/.test(m)) {
+        return { reason: 'server_error', userMessage: 'O modelo local falhou ao gerar a resposta (erro de compute no LM Studio). Isso costuma ser falta de memoria (VRAM/RAM) ou o modelo instavel. Tente: recarregar o modelo no LM Studio, usar um quant menor, ou reduzir o contexto.' };
+    }
     if (/timeout|timed out|etimedout/.test(m)) {
         return { reason: 'timeout', userMessage: 'O modelo demorou demais para responder (timeout). Tente novamente — em modelos locais, verifique a memoria disponivel.' };
     }
     if (/econnrefused|enotfound|network|fetch failed|socket hang up|connection (reset|refused|closed)/.test(m)) {
         return { reason: 'connection', userMessage: 'Nao foi possivel conectar ao provedor. Verifique se o LM Studio esta rodando ou se ha internet.' };
-    }
-    if (/compute error|engine protocol|predict stream|out of memory|oom|failed to (load|run) model/.test(m)) {
-        return { reason: 'server_error', userMessage: 'O modelo local falhou ao gerar a resposta (erro de compute no LM Studio). Isso costuma ser falta de memoria (VRAM/RAM) ou o modelo instavel. Tente: recarregar o modelo no LM Studio, usar um quant menor, ou reduzir o contexto.' };
     }
     if (/\b5\d\d\b|internal server error|bad gateway|service unavailable/.test(m)) {
         return { reason: 'server_error', userMessage: 'Erro no servidor do provedor. Tente novamente em instantes.' };
@@ -417,6 +418,25 @@ async function detectContextWindow(provider, endpoint, authHeaders, model) {
     }
     catch { /* usa o padrao do provedor */ }
     return null;
+}
+// O servidor local diz que o modelo NAO le imagens? Alguns aceitam a imagem e a
+// ignoram, e a "leitura" sairia inventada. Sem informacao, vale tentar.
+async function modelIsBlind(provider, endpoint, authHeaders, model) {
+    const base = endpoint.replace('/v1/chat/completions', '');
+    try {
+        if (provider === 'lmstudio') {
+            const json = await getJson(`${base}/api/v0/models`, authHeaders, 2000);
+            const loaded = (json?.data ?? []).filter((m) => m?.state === 'loaded' && m?.type !== 'embeddings');
+            const found = loaded.find((m) => m.id === model || String(m.id).endsWith(`/${model}`)) ?? (loaded.length === 1 ? loaded[0] : undefined);
+            return found?.type === 'llm';
+        }
+        if (provider === 'ollama') {
+            const json = await request(`${base}/api/show`, 'POST', { model }, authHeaders, 2000);
+            return Array.isArray(json?.capabilities) && !json.capabilities.includes('vision');
+        }
+    }
+    catch { /* tenta assim mesmo */ }
+    return false;
 }
 async function fetchModelIds(endpoint, authHeaders) {
     const base = endpoint.replace('/v1/chat/completions', '');
@@ -743,32 +763,5 @@ async function callAnthropicAI(apiKey, messages, tools, model, signal, onChunk, 
             errorReason: reason,
             errorDetail: userMessage,
         };
-    }
-}
-async function callAIWithVision(endpoint, authHeaders, userText, imageBase64, imageMimeType, systemContent, model) {
-    try {
-        const data = await request(endpoint, 'POST', {
-            model,
-            messages: [
-                { role: 'system', content: systemContent },
-                {
-                    role: 'user',
-                    content: [
-                        { type: 'text', text: userText },
-                        { type: 'image_url', image_url: { url: `data:${imageMimeType};base64,${imageBase64}` } },
-                    ],
-                },
-            ],
-            temperature: 0.2,
-        }, authHeaders, 600000);
-        const content = data?.choices?.[0]?.message?.content || '';
-        const cleaned = content
-            .replace(/^(minha resposta|vou descrever|vou analisar|como sou|devo responder|meu papel)[^\n]*\n?/gim, '')
-            .replace(/^(note que|observa[cç][aã]o|an[aá]lise|estrat[eé]gia)[^\n]*\n?/gim, '')
-            .trim();
-        return cleaned || 'Nao foi possivel analisar a imagem.';
-    }
-    catch (error) {
-        return `ERRO ao analisar imagem: ${error instanceof Error ? error.message : String(error)}`;
     }
 }
