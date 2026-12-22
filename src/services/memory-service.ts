@@ -248,7 +248,7 @@ export function buildMemorySummary(sessionId: string): string {
 
     if (mem.approvedCommands.length > 0) {
         const isPath = (c: string) => c.startsWith('path:');
-        const recent = mem.approvedCommands.filter(c => !isPath(c)).slice(-MAX_APPROVED_IN_SUMMARY);
+        const recent = mem.approvedCommands.filter(c => !isPath(c) && !c.startsWith('cli:')).slice(-MAX_APPROVED_IN_SUMMARY);
         if (recent.length > 0) { lines.push(`Commands the user already approved for this session: ${recent.join(', ')}`); }
         const folders = mem.approvedCommands.filter(isPath).slice(-MAX_APPROVED_IN_SUMMARY).map(c => c === 'path:*' ? 'todo o computador' : c.slice(5));
         if (folders.length > 0) { lines.push(`Pastas fora do projeto ja liberadas: ${folders.join(', ')}`); }

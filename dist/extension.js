@@ -42,6 +42,7 @@ const api_client_1 = require("./services/api-client");
 const history_service_1 = require("./services/history-service");
 const HistoryManagerService_1 = require("./services/HistoryManagerService");
 const context_1 = require("./workspace/context");
+const cli_helper_1 = require("./services/cli-helper");
 const loop_1 = require("./agent/loop");
 const prompt_1 = require("./agent/prompt");
 const settings_1 = require("./config/settings");
@@ -162,8 +163,8 @@ class EucodeViewProvider {
         const makeConfirmCommand = () => (req) => new Promise((resolve) => {
             const id = `cmd_${Date.now()}`;
             this._pendingCommandConfirms.set(id, resolve);
-            webviewView.webview.postMessage({ command: 'confirm_command', id, cmd: req.command, cwd: req.cwd, mcpServer: req.mcpServer, access: req.access });
-            notifyUser(req.access ? `Aguardando aprovacao para acessar "${req.access.path}"` : req.mcpServer ? `Aguardando aprovacao para usar o servidor MCP "${req.mcpServer}"` : `Aguardando aprovacao para executar comando`, ['Abrir chat']);
+            webviewView.webview.postMessage({ command: 'confirm_command', id, cmd: req.command, cwd: req.cwd, mcpServer: req.mcpServer, access: req.access, helper: req.helper });
+            notifyUser(req.helper ? `Aguardando aprovacao para usar o ${req.helper}` : req.access ? `Aguardando aprovacao para acessar "${req.access.path}"` : req.mcpServer ? `Aguardando aprovacao para usar o servidor MCP "${req.mcpServer}"` : `Aguardando aprovacao para executar comando`, ['Abrir chat']);
             tryVoiceApproval(id, () => this._pendingCommandConfirms.has(id), 
             // "sim" por voz aprova so esta vez (mais seguro que 'session').
             () => { this._pendingCommandConfirms.delete(id); resolve('once'); }, () => { this._pendingCommandConfirms.delete(id); resolve('block'); });
@@ -383,6 +384,11 @@ class EucodeViewProvider {
                     ragCollection: this._settings.ragCollection,
                     ragEmbedHost: this._settings.ragEmbedHost,
                     ragEmbedModel: this._settings.ragEmbedModel,
+                    cliHelperMode: this._settings.cliHelperMode,
+                    cliHelperName: this._settings.cliHelperName,
+                    cliDetected: (await (0, cli_helper_1.detectCliHelpers)()).map(h => h.label),
+                    signCommits: this._settings.signCommits,
+                    signCommitsSkip: this._settings.signCommitsSkip,
                     hybridEnabled: this._settings.hybridEnabled,
                     supportProvider: this._settings.supportProvider,
                     supportApiKey: this._settings.supportApiKey,
@@ -458,6 +464,10 @@ class EucodeViewProvider {
                     ragCollection: message.ragCollection ?? this._settings.ragCollection,
                     ragEmbedHost: message.ragEmbedHost ?? this._settings.ragEmbedHost,
                     ragEmbedModel: message.ragEmbedModel ?? this._settings.ragEmbedModel,
+                    cliHelperMode: message.cliHelperMode ?? this._settings.cliHelperMode,
+                    cliHelperName: message.cliHelperName ?? this._settings.cliHelperName,
+                    signCommits: message.signCommits ?? this._settings.signCommits,
+                    signCommitsSkip: message.signCommitsSkip ?? this._settings.signCommitsSkip,
                     hybridEnabled: message.hybridEnabled ?? this._settings.hybridEnabled,
                     supportProvider: message.supportProvider ?? this._settings.supportProvider,
                     // Empty string from UI means "don't change" — preserve stored key
@@ -863,10 +873,16 @@ class EucodeViewProvider {
                         ? configured
                         : await (0, api_client_1.detectContextWindow)(this._settings.provider, endpoint, authHeaders, activeModel)
                             ?? (0, constants_1.defaultContextBudgetForProvider)(this._settings.provider));
+                    const { cliHelperMode, cliHelperName } = this._settings;
+                    const cli = cliHelperMode === 'off' || userMode === 'chat' || !vscode.workspace.isTrusted ? undefined
+                        : (await (0, cli_helper_1.detectCliHelpers)()).find(h => cliHelperName === 'any' || h.name === cliHelperName);
                     response = await (0, loop_1.runAgentLoop)(message.text, fullContextBlock, defaultCwd, endpoint, authHeaders, this._sessionHistory, notifyStatus, notifyCommandStart, notifyCommandOutput, notifyCommandEnd, makeConfirmWrite(), makeConfirmCommand(), getDiagnostics, makeTodoUpdate(), activeModel, !!message.autoMode, this._abortController.signal, (handler) => {
                         this._injectMessage = handler;
                         this._earlyMessages.splice(0).forEach(handler);
-                    }, this._settings.provider, this._settings.apiKey, this._settings.enabledTools, notifyStreamChunk, notifyTelemetry, this._settings.ragEnabled ? this._settings.ragEndpoint : undefined, this._settings.ragEnabled ? this._settings.ragCollection : undefined, notifyLiveTelemetry, openFileInEditor, hybridConfig, notifyHybridActivity, this._historyManager.getActiveId(), !!message.chatMode, this._settings.hybridIntensity, this._settings.projectIntelEnabled, this._settings.ragProvider, this._settings.ragEnabled ? this._settings.ragEmbedHost : undefined, this._settings.ragEnabled ? this._settings.ragEmbedModel : undefined, contextBudget, (name, toolArgs, output, success) => webviewView.webview.postMessage({ command: 'tool_result', name, args: toolArgs, output, success }), this._mcp, this._skills.access(() => webviewView.webview.postMessage(this._skills.state())), ctx.roots);
+                    }, this._settings.provider, this._settings.apiKey, this._settings.enabledTools, notifyStreamChunk, notifyTelemetry, this._settings.ragEnabled ? this._settings.ragEndpoint : undefined, this._settings.ragEnabled ? this._settings.ragCollection : undefined, notifyLiveTelemetry, openFileInEditor, hybridConfig, notifyHybridActivity, this._historyManager.getActiveId(), !!message.chatMode, this._settings.hybridIntensity, this._settings.projectIntelEnabled, this._settings.ragProvider, this._settings.ragEnabled ? this._settings.ragEmbedHost : undefined, this._settings.ragEnabled ? this._settings.ragEmbedModel : undefined, contextBudget, (name, toolArgs, output, success) => webviewView.webview.postMessage({ command: 'tool_result', name, args: toolArgs, output, success }), this._mcp, this._skills.access(() => webviewView.webview.postMessage(this._skills.state())), ctx.roots, {
+                        signSkip: this._settings.signCommits ? this._settings.signCommitsSkip : null,
+                        cliHelper: cli ? { cli, ask: this._settings.cliHelperMode === 'ask' } : undefined,
+                    });
                     this._abortController = null;
                     this._injectMessage = null;
                     webviewView.webview.postMessage({ command: 'agent_running', running: false });

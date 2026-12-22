@@ -35,6 +35,8 @@ var __importStar = (this && this.__importStar) || (function () {
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.McpClient = void 0;
 exports.expandEnv = expandEnv;
+exports.spawnServer = spawnServer;
+exports.killTree = killTree;
 exports.renderToolResult = renderToolResult;
 const child_process_1 = require("child_process");
 const fs = __importStar(require("fs"));

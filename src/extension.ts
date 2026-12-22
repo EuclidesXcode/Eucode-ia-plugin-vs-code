@@ -5,6 +5,7 @@ import { detectContextWindow, callAIWithVision, checkConnection, checkAnthropicC
 import { buildHistorySummary, HistoryEntry } from './services/history-service';
 import { HistoryManagerService } from './services/HistoryManagerService';
 import { collectWorkspaceContext, collectDiagnostics, getDefaultCwd } from './workspace/context';
+import { detectCliHelpers } from './services/cli-helper';
 import { runAgentLoop, ConfirmWriteRequest, ConfirmCommandRequest, ConfirmCommandDecision, TodoItem, HybridActivityEvent } from './agent/loop';
 import { SYSTEM_PROMPT } from './agent/prompt';
 import { loadSettings, saveSettings, buildApiEndpoint, buildAuthHeader, EucodeSettings, RagProvider } from './config/settings';
@@ -147,8 +148,8 @@ class EucodeViewProvider implements vscode.WebviewViewProvider {
             (req) => new Promise<ConfirmCommandDecision>((resolve) => {
                 const id = `cmd_${Date.now()}`;
                 this._pendingCommandConfirms.set(id, resolve);
-                webviewView.webview.postMessage({ command: 'confirm_command', id, cmd: req.command, cwd: req.cwd, mcpServer: req.mcpServer, access: req.access });
-                notifyUser(req.access ? `Aguardando aprovacao para acessar "${req.access.path}"` : req.mcpServer ? `Aguardando aprovacao para usar o servidor MCP "${req.mcpServer}"` : `Aguardando aprovacao para executar comando`, ['Abrir chat']);
+                webviewView.webview.postMessage({ command: 'confirm_command', id, cmd: req.command, cwd: req.cwd, mcpServer: req.mcpServer, access: req.access, helper: req.helper });
+                notifyUser(req.helper ? `Aguardando aprovacao para usar o ${req.helper}` : req.access ? `Aguardando aprovacao para acessar "${req.access.path}"` : req.mcpServer ? `Aguardando aprovacao para usar o servidor MCP "${req.mcpServer}"` : `Aguardando aprovacao para executar comando`, ['Abrir chat']);
                 tryVoiceApproval(
                     id,
                     () => this._pendingCommandConfirms.has(id),
@@ -395,6 +396,11 @@ class EucodeViewProvider implements vscode.WebviewViewProvider {
                     ragCollection: this._settings.ragCollection,
                     ragEmbedHost: this._settings.ragEmbedHost,
                     ragEmbedModel: this._settings.ragEmbedModel,
+                    cliHelperMode: this._settings.cliHelperMode,
+                    cliHelperName: this._settings.cliHelperName,
+                    cliDetected: (await detectCliHelpers()).map(h => h.label),
+                    signCommits: this._settings.signCommits,
+                    signCommitsSkip: this._settings.signCommitsSkip,
                     hybridEnabled: this._settings.hybridEnabled,
                     supportProvider: this._settings.supportProvider,
                     supportApiKey: this._settings.supportApiKey,
@@ -474,6 +480,10 @@ class EucodeViewProvider implements vscode.WebviewViewProvider {
                     ragCollection: message.ragCollection ?? this._settings.ragCollection,
                     ragEmbedHost: message.ragEmbedHost ?? this._settings.ragEmbedHost,
                     ragEmbedModel: message.ragEmbedModel ?? this._settings.ragEmbedModel,
+                    cliHelperMode: message.cliHelperMode ?? this._settings.cliHelperMode,
+                    cliHelperName: message.cliHelperName ?? this._settings.cliHelperName,
+                    signCommits: message.signCommits ?? this._settings.signCommits,
+                    signCommitsSkip: message.signCommitsSkip ?? this._settings.signCommitsSkip,
                     hybridEnabled: message.hybridEnabled ?? this._settings.hybridEnabled,
                     supportProvider: message.supportProvider ?? this._settings.supportProvider,
                     // Empty string from UI means "don't change" — preserve stored key
@@ -902,6 +912,10 @@ class EucodeViewProvider implements vscode.WebviewViewProvider {
                         : await detectContextWindow(this._settings.provider, endpoint, authHeaders, activeModel)
                             ?? defaultContextBudgetForProvider(this._settings.provider));
 
+                    const { cliHelperMode, cliHelperName } = this._settings;
+                    const cli = cliHelperMode === 'off' || userMode === 'chat' || !vscode.workspace.isTrusted ? undefined
+                        : (await detectCliHelpers()).find(h => cliHelperName === 'any' || h.name === cliHelperName);
+
                     response = await runAgentLoop(
                         message.text, fullContextBlock, defaultCwd, endpoint, authHeaders,
                         this._sessionHistory, notifyStatus, notifyCommandStart, notifyCommandOutput, notifyCommandEnd,
@@ -935,7 +949,11 @@ class EucodeViewProvider implements vscode.WebviewViewProvider {
                         (name, toolArgs, output, success) => webviewView.webview.postMessage({ command: 'tool_result', name, args: toolArgs, output, success }),
                         this._mcp,
                         this._skills.access(() => webviewView.webview.postMessage(this._skills.state())),
-                        ctx.roots
+                        ctx.roots,
+                        {
+                            signSkip: this._settings.signCommits ? this._settings.signCommitsSkip : null,
+                            cliHelper: cli ? { cli, ask: this._settings.cliHelperMode === 'ask' } : undefined,
+                        }
                     );
                     this._abortController = null;
                     this._injectMessage = null;
