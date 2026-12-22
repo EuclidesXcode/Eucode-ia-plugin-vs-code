@@ -23,6 +23,7 @@ describe('agente: reforco e assinatura', () => {
 
     beforeAll(async () => {
         server = http.createServer((req, res) => {
+            if (req.method === 'GET') { res.statusCode = 404; res.end('{}'); return; } // consulta do modelo
             const chunks: Buffer[] = [];
             req.on('data', c => chunks.push(c));
             req.on('end', () => {
@@ -90,6 +91,61 @@ describe('agente: reforco e assinatura', () => {
         expect(seen(3)).toContain('[REFORCO DO Claude Code]');
         expect(seen(2)).not.toContain('[REFORCO DO');
     }, 20000);
+
+    const called = () => fs.existsSync(path.join(bin, 'chamada.json'));
+    const big = 'Migre o projeto inteiro de JavaScript para TypeScript';
+
+    it('nota acima de 7: o CLI faz antes do modelo local, que so confere', async () => {
+        await run(big, { cliHelper: { cli: helper, ask: false } });
+        expect(called()).toBe(true);
+        expect(seen(0)).toContain('[REFORCO DO Claude Code]');
+        expect(seen(0)).toContain('Arquivos alterados: feito.txt');
+        expect(JSON.parse(fs.readFileSync(path.join(bin, 'chamada.json'), 'utf8')).prompt).toMatch(/Nota (8|9|10) de 10/);
+    });
+
+    it('no modo perguntar, mostra a nota; recusado, o modelo local faz', async () => {
+        await run(big, { cliHelper: { cli: helper, ask: true } }, 'block');
+        expect(confirms).toHaveLength(1);
+        expect(confirms[0].command).toMatch(/^Nota (8|9|10) de 10: /);
+        expect(called()).toBe(false);
+        expect(seen(0)).not.toContain('[REFORCO');
+    });
+
+    it.each([
+        ['CLI desligado', big, false], ['tarefa pequena', 'corrija o titulo da pagina', true], ['usuario recusou no texto', big + ', mas nao use o claude', true],
+    ])('nao entrega: %s', async (_n, prompt, on) => {
+        await run(prompt, on ? { cliHelper: { cli: helper, ask: false } } : {});
+        expect(called()).toBe(false);
+        expect(requests.length).toBeGreaterThan(0);
+    });
+
+    it('pedido pelo nome vale mesmo com nota baixa', async () => {
+        await run('corrija o titulo da pagina com o claude', { cliHelper: { cli: helper, ask: false } });
+        expect(called()).toBe(true);
+    });
+
+    it('a nota sobe com o plano e a tarefa passa para o CLI no meio, uma vez', async () => {
+        const plan = (n: number) => call('todo_update', { todos: Array.from({ length: n }, (_, i) => ({ id: String(i), content: `parte ${i}`, status: i ? 'pending' : 'in_progress' })) });
+        replies = [plan(9), plan(10)];
+        await run('Crie um dashboard com API, tabelas no banco', { cliHelper: { cli: helper, ask: false } });
+        expect(seen(0)).not.toContain('[REFORCO DO');
+        expect(seen(1)).toContain('[REFORCO DO Claude Code]');
+        expect(JSON.stringify(requests).split('[REFORCO DO Claude Code]').length).toBeGreaterThan(1);
+        expect(seen(requests.length - 1).split('[REFORCO DO Claude Code]')).toHaveLength(2);
+    });
+
+    it('limite de uso ou falha do CLI: o modelo local assume', async () => {
+        await run(big + ' QUEBRA', { cliHelper: { cli: helper, ask: false } });
+        expect(called()).toBe(true);
+        expect(requests.length).toBeGreaterThan(0);
+        expect(offered(0)).not.toContain('delegate_task');
+    });
+
+    it('com imagem, o modelo local descreve para o CLI', async () => {
+        replies = [{ content: 'Um botao laranja no topo.' }];
+        await run(big, { image: { base64: 'aGk=', mimeType: 'image/png' }, cliHelper: { cli: helper, ask: false } });
+        expect(JSON.parse(fs.readFileSync(path.join(bin, 'chamada.json'), 'utf8')).prompt).toContain('Um botao laranja no topo.');
+    });
 
     it('assina o commit de verdade, por run_git e por run_command', async () => {
         const git = (...a: string[]) => execFileSync('git', a, { cwd: project }).toString();

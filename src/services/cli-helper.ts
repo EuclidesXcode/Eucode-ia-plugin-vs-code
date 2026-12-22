@@ -20,7 +20,7 @@ const LIMIT_RE = /(usage|session|weekly|5-hour|opus|sonnet) limit|limit reached|
 const PAUSE_MS = 30 * 60 * 1000;
 const pausedUntil = new Map<string, number>();
 export const cliPaused = (helper: CliHelper): boolean => (pausedUntil.get(helper.command) ?? 0) > Date.now();
-const TIMEOUT_MS = 20 * 60 * 1000;
+const TIMEOUT_MS = 45 * 60 * 1000; // agora ele tambem recebe tarefas inteiras
 
 export const DELEGATE = 'delegate_task';
 export const delegateTool = (label: string): ToolDefinition => ({

@@ -540,7 +540,21 @@ Deixe o campo **Janela de contexto** vazio para o Eucode detectar o tamanho carr
 
 ### Reforco do Claude Code ou do Codex
 
-Com o [Claude Code](https://code.claude.com) ou o [Codex](https://developers.openai.com/codex) instalado e com login feito, o Eucode encontra o programa sozinho. O trabalho e do modelo local. O CLI e um apoio para partes grandes, para quando voce pedir por ele ou, uma vez por tarefa, quando um comando falha tres vezes seguidas ou o agente trava. Se o CLI falhar ou atingir o limite de uso da conta, o modelo local continua sozinho.
+Com o [Claude Code](https://code.claude.com) ou o [Codex](https://developers.openai.com/codex) instalado e com login feito, o Eucode encontra o programa sozinho. Tarefas grandes vao para o CLI e o resto fica com o modelo local. Ele tambem entra quando voce pedir ("usa o Claude") ou, uma vez por tarefa, quando um comando falha tres vezes seguidas ou o agente trava. Se o CLI falhar ou atingir o limite de uso da conta, o modelo local continua sozinho.
+
+**Como ele decide.** Cada tarefa recebe uma nota de 1 a 10, calculada no seu computador e sem usar o modelo. Acima de 7, vai para o CLI, uma vez por tarefa.
+
+| O que conta | Pontos |
+|---|---|
+| Refatoracao, migracao ou reescrita | +4 |
+| Projeto inteiro ou muitos arquivos | +3 |
+| Funcionalidade nova | +2 |
+| Partes do sistema envolvidas (tela, API, banco, login, testes...) | 2: +1, 3: +3, 4 ou mais: +5 |
+| Pedidos no texto, tamanho do texto, arquivos citados e tamanho deles | ate +9 |
+| Ajuste pontual ("so troque a cor") | -2 |
+| Durante a tarefa: itens do plano, arquivos alterados, passos e minutos de modelo (8 min: +3, 15 min: +5) | ate +13 |
+
+A conta comeca em 1 e para em 10. Perguntas ficam em no maximo 3, e operacoes simples, como commit ou rodar testes, em 4. Pedidos que usam uma skill ou um MCP ficam no modelo local. Para manter uma tarefa local, escreva "nao use o Claude".
 
 - **Antes de usar, ele pergunta.** O codigo necessario sai do computador e conta no uso da sua conta. Em **Configuracoes > Reforco por CLI** voce muda para usar sem perguntar, escolhe qual programa ou desliga
 - **Os arquivos sao alterados direto**, sem o diff de aprovacao do Eucode. A lista do que mudou volta para o agente local, que roda build e testes

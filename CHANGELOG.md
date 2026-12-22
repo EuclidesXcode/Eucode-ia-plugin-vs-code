@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.5.0
+
+- **Tarefas grandes vao para o CLI** — com o Reforco por CLI ligado, cada tarefa recebe uma nota de 1 a 10 pelo tamanho. Acima de 7, o Claude Code ou o Codex faz o trabalho e o modelo local confere com build e testes
+- **A nota acompanha o trabalho** — ela e recalculada a cada passo, com o plano, os arquivos alterados e o tempo gasto. Uma tarefa que se mostra grande passa para o CLI no meio, com o que ja foi feito
+- **Voce ve o motivo** — a nota e as razoes aparecem no chat e no pedido de aprovacao
+- **Voce decide** — escreva "usa o Claude" para entregar uma tarefa menor, ou "nao use o Claude" para manter tudo local. Com o reforco desligado, nada muda
+- O CLI agora tem ate 45 minutos por tarefa (antes, 20)
+
 ## 1.4.2
 
 - **Correcao: "O modelo demorou demais para responder"** — o Eucode desistia depois de 2 minutos, mesmo com o modelo local ainda lendo o pedido. Agora ele espera ate 15 minutos pelo inicio da resposta, e voce pode parar quando quiser

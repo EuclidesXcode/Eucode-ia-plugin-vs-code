@@ -43,6 +43,7 @@ const rag_client_1 = require("../services/rag-client");
 const hybrid_client_1 = require("../services/hybrid-client");
 const memory_service_1 = require("../services/memory-service");
 const project_intel_1 = require("../services/project-intel");
+const task_score_1 = require("../services/task-score");
 const constants_1 = require("../utils/constants");
 const history_service_1 = require("../services/history-service");
 const file_tools_1 = require("../tools/file-tools");
@@ -109,10 +110,6 @@ function parseTodos(raw) {
 const HEAVY_WINDOW = 32768; // acima disso, janela e a suspeita de lentidao
 const ASKS_TO_GO_ON = /\b(posso|devo|podemos|quer que eu|deseja que eu|gostaria que eu|gostaria de|deseja|quer)\b[^?]{0,60}\b(continu\w*|pross\w*|segu(ir|imos|irmos|indo)|avan[cç]\w*|pr[oó]xim[oa])\b[^?]*\?\s*$/i;
 const MAX_TODO_REMINDERS = 3;
-// Vale oferecer o CLI? So em trabalho grande, ou quando o usuario pede por ele.
-const wantsHelper = (task) => /\b(claude|codex|cli|refor[cç]o)\b/i.test(task)
-    || /\b(refator\w*|migr(ar?|e|a[cç][aã]o)|reescrev\w*|arquitetura|do zero)\b/i.test(task)
-    || /\b(todos os|v[aá]rios|muitos) (arquivos|m[oó]dulos|componentes|telas|p[aá]ginas)\b|\b(projeto|sistema|app|aplicativo|m[oó]dulo) (inteir|complet)[oa]\b/i.test(task);
 // Extrai nomes de funções, classes, exports e variáveis exportadas de um bloco de código
 function extractSymbols(code) {
     const patterns = [
@@ -851,7 +848,7 @@ options = {}) {
         : '';
     const computerNote = `Voce pode ler e alterar arquivos em qualquer pasta deste computador com caminhos absolutos: o usuario aprova o que ficar fora do projeto. Se algo nao estiver no projeto, procure fora em vez de dizer que nao tem acesso. Pasta do usuario: ${os.homedir()}`;
     const helperNote = options.cliHelper
-        ? `Faca o trabalho voce mesmo. O ${options.cliHelper.cli.label} (${cli_helper_1.DELEGATE}) e so um apoio para uma parte grande demais; se ele falhar, siga sozinho.` : '';
+        ? `O ${options.cliHelper.cli.label} (${cli_helper_1.DELEGATE}) e um apoio para uma parte grande demais. O resto e seu; se ele falhar, siga sozinho.` : '';
     // Quanto a parte fixa do pedido foi reduzida para caber na janela: 0 completa,
     // 3 so o essencial. So sobe durante a tarefa.
     let tight = 0;
@@ -1016,17 +1013,18 @@ options = {}) {
     const browser = !chatMode ? (0, page_check_1.findBrowser)() : null;
     const verification = new verification_1.Verification(workspaceRoots, !!browser);
     let lastShot;
-    const look = async (image, question) => {
+    const describe = async (image, question) => {
         if (await cannotSee()) {
             return null;
         }
-        const picture = pictureBlock({ base64: image, mimeType: 'image/jpeg' });
+        const picture = pictureBlock(image);
         const messages = [{ role: 'user', content: [picture, { type: 'text', text: question }] }];
         const r = anthropic
             ? await (0, api_client_1.callAnthropicAI)(anthropicApiKey, messages, [], model, signal)
             : await (0, api_client_1.callAI)(endpoint, authHeaders, messages, [], model, signal);
         return r.responseText && !r.responseText.startsWith('__') ? r.responseText.slice(0, 1500) : null;
     };
+    const look = (image, question) => describe({ base64: image, mimeType: 'image/jpeg' }, question);
     const toolHandlers = buildToolHandlers(onStatus, onCommandStart, onCommandOutput, onCommandEnd, onConfirmWrite, onConfirmCommand, onGetDiagnostics, (list, intro) => {
         const same = JSON.stringify(list) === JSON.stringify(todos);
         const now = list.find(t => t.status !== 'completed');
@@ -1051,7 +1049,7 @@ options = {}) {
     const shortPath = (p) => access.isOutside(p) ? p : path.relative(defaultCwd, p) || p;
     // ── Reforco do Claude Code / Codex ─────────────────────────────────
     const helper = !chatMode && workspaceRoots.length > 0 ? options.cliHelper : undefined;
-    let helperReady = !!helper && !(0, cli_helper_1.cliPaused)(helper.cli); // some depois de recusado ou de falhar
+    let helperReady = !!helper && !(0, cli_helper_1.cliPaused)(helper.cli) && !(0, task_score_1.refusesCli)(userPrompt); // some depois de recusado ou de falhar
     let onYourOwn = false; // o CLI falhou e o modelo local ainda nao assumiu
     let commandFailures = 0; // falhas seguidas de comando
     let rescued = false;
@@ -1086,9 +1084,10 @@ options = {}) {
         const known = [factSheet.build(), taskCtx.block(), counters.lastCommandFailed ? `Ultimo erro: ${counters.lastErrorSummary}` : ''].filter(Boolean).join('\n\n');
         const r = await (0, cli_helper_1.runCliHelper)(cli, [
             'Voce ajuda outro agente a concluir uma tarefa neste projeto. Altere os arquivos necessarios, sem mexer em git e sem sair da pasta. Nao da para rodar comandos: o outro agente roda build e testes depois.',
-            `Pedido original do usuario:\n${taskText}`, `O que fazer agora:\n${task}`,
+            recentTalk && `Conversa antes do pedido:\n${recentTalk}`,
+            `Pedido original do usuario:\n${fullRequest()}`, `O que fazer agora:\n${task}`,
             known && `O que ja se sabe (pode estar desatualizado; confira nos arquivos):\n${known}`,
-            'Ao terminar, responda em poucas linhas: o que mudou e o que deve ser verificado.',
+            'Ao terminar, responda em poucas linhas: o que mudou, o que deve ser verificado e os comandos que faltam rodar (instalar pacotes, migrations).',
         ].filter(Boolean).join('\n\n'), dir, { signal, onProgress: s => onStatus(`${cli.label}: ${s}`) });
         if (r.files.length > 0) {
             fileCache.clear();
@@ -1120,6 +1119,10 @@ options = {}) {
         }
         rescued = true;
         const task = `O agente local nao conseguiu concluir (${why}). Encontre a causa e corrija.${counters.lastErrorSummary ? `\nErro: ${counters.lastErrorSummary}` : ''}${counters.lastErrorFiles.length > 0 ? `\nArquivos: ${counters.lastErrorFiles.join(', ')}` : ''}`;
+        return entrust(task, 'Continue a tarefa a partir daqui.');
+    }
+    // Chama o CLI sem o modelo ter pedido e conta a ele o resultado.
+    async function entrust(task, next) {
         const out = await delegate(task);
         onToolResult?.(cli_helper_1.DELEGATE, { task }, out, !/^\[(ERROR|BLOCKED)/.test(out));
         if (/^\[(ERROR|BLOCKED)/.test(out)) {
@@ -1131,12 +1134,58 @@ options = {}) {
             }
             return false;
         }
-        roundMessages.push({ role: 'user', content: `[REFORCO DO ${helper.cli.label}]\n${out}\n\nContinue a tarefa a partir daqui.` });
+        roundMessages.push({ role: 'user', content: `[REFORCO DO ${helper.cli.label}]\n${out}\n\n${next}` });
         commandFailures = 0;
         pendingActionStreak = 0;
         toolCallSignatures.clear();
         lastToolName = '';
         return true;
+    }
+    // ── Tarefa grande vai inteira para o CLI (services/task-score.ts) ───
+    const changedFiles = new Set();
+    let stepsTaken = 0;
+    let modelMs = 0;
+    let handedOff = false;
+    const pastRequests = sessionHistory.slice(0, -1).filter(h => h.role === 'user').map(h => h.content);
+    const recentTalk = sessionHistory.slice(0, -1).slice(-2).map(h => `${h.role === 'user' ? 'Usuario' : 'Agente'}: ${(0, task_context_1.trimMiddle)(h.content, 1500)}`).join('\n\n');
+    const fullRequest = () => (0, task_score_1.requestToScore)(taskText, pastRequests);
+    const rate = () => (0, task_score_1.scoreTask)(fullRequest(), defaultCwd, {
+        planItems: todos.length, filesChanged: changedFiles.size, steps: stepsTaken, modelMinutes: modelMs / 60000,
+    });
+    async function handOffIfBig() {
+        // Skill e MCP ficam aqui: o CLI nao recebe nenhum dos dois.
+        if (!helperReady || handedOff || activeSkills.size > 0 || targetsMcp()) {
+            return;
+        }
+        // Quase no fim, trocar de mao custa mais do que terminar.
+        if (todos.length > 0 && todos.filter(t => t.status === 'completed').length / todos.length > 0.6) {
+            return;
+        }
+        const { score, reasons } = rate();
+        const asked = (0, task_score_1.asksForCli)(taskText);
+        if (score <= task_score_1.HAND_OFF_ABOVE && !asked) {
+            return;
+        }
+        handedOff = true;
+        const { label } = helper.cli;
+        const why = score > task_score_1.HAND_OFF_ABOVE ? `Nota ${score} de 10: ${reasons.join('; ')}` : `Voce pediu o ${label}. Nota ${score} de 10`;
+        onStatus(`${why}. Preparando para o ${label}...`);
+        // O CLI nao recebe a imagem: o modelo local conta o que ve nela.
+        const seen = [];
+        for (const image of roundMessages.flatMap(m => images.get(m) ?? []).slice(0, 3)) {
+            seen.push(await describe(image, `Descreva a imagem para quem vai fazer este pedido sem poder ve-la. Inclua textos, cores, posicoes e o que parece errado.\nPedido: ${(0, task_context_1.trimMiddle)(taskText, 1000)}`)
+                ?? 'O usuario anexou uma imagem que nao pode ser lida. Diga isso na resposta.');
+        }
+        if (signal?.aborted) {
+            return;
+        }
+        const open = todos.filter(t => t.status !== 'completed').map(t => `- ${t.content}`);
+        const task = [
+            `${why}.`,
+            open.length > 0 && open.length < todos.length ? `Parte ja foi feita. Falta:\n${open.join('\n')}` : `Fazer o pedido inteiro:\n${(0, task_context_1.trimMiddle)(fullRequest(), 1500)}`,
+            seen.length > 0 && `Imagem enviada pelo usuario:\n${seen.join('\n\n')}`,
+        ].filter(Boolean).join('\n\n');
+        await entrust(task, `Agora confira: rode o que ele pediu, build e testes, e corrija o que falhar. Faca voce o que ele nao faz (comandos, git) e so o que ainda faltar do pedido.`);
     }
     // Normaliza os caminhos da chamada e pede permissao para sair do projeto.
     // Devolve o motivo quando o usuario recusa.
@@ -1654,7 +1703,7 @@ Output a NUMBERED list of 3-7 short steps. STRICT format rules:
         roundMessages.push({ role: 'user', content: firstAction });
     }
     const targetsMcp = () => mcpTools.length > 0 && (0, mcp_manager_1.mentionsMcp)(taskText, mcpTools);
-    const helperOffered = () => helperReady && (wantsHelper(taskText) || todos.length >= 5 || commandFailures >= 2);
+    const helperOffered = () => helperReady && (todos.length >= 5 || commandFailures >= 2 || (0, task_score_1.asksForCli)(taskText) || rate().score >= task_score_1.OFFER_FROM);
     const pickTools = () => {
         // In CHAT mode, only expose web_search (and only if the user
         // explicitly enabled it). All code-editing tools are hidden.
@@ -1733,6 +1782,9 @@ Output a NUMBERED list of 3-7 short steps. STRICT format rules:
                 heldAnswer = null;
                 todoReminders = 0;
                 taskText += `\n${combined}`;
+                if ((0, task_score_1.refusesCli)(combined)) {
+                    helperReady = false;
+                }
                 lastToolName = '';
                 // Instrucao nova: folego novo, e repetir uma acao volta a ser valido.
                 toolCallSignatures.clear();
@@ -1741,6 +1793,12 @@ Output a NUMBERED list of 3-7 short steps. STRICT format rules:
                 step = 1;
                 onStatus('Lendo sua nova mensagem...');
             }
+            await handOffIfBig();
+            if (signal?.aborted) {
+                emitTelemetry();
+                return '[INTERRUPTED] Execution cancelled by user.';
+            }
+            stepsTaken++;
             const statusAfterTool = {
                 list_directory: 'Analisando a estrutura...',
                 read_local_file: 'Analisando o arquivo...',
@@ -1774,10 +1832,12 @@ Output a NUMBERED list of 3-7 short steps. STRICT format rules:
             const onChunk = onStreamChunk
                 ? (text) => { streamedSoFar += text; onStreamChunk(text); }
                 : undefined;
+            const callStart = Date.now();
             const result = provider === 'anthropic' && anthropicApiKey
                 ? await (0, api_client_1.callAnthropicAI)(anthropicApiKey, withImages(roundMessages), activeTools, model, signal, onChunk, onLiveTelemetry)
                 : await (0, api_client_1.callAI)(endpoint, authHeaders, withImages(roundMessages), activeTools, model, signal, onChunk, onLiveTelemetry, provider === 'lmstudio' && emptyResponseStreak > 0, onWaiting);
             waitingFor = 0;
+            modelMs += Date.now() - callStart;
             // If the model called a tool, the streamed text was reasoning/preamble —
             // tell the UI to discard it so the bubble doesn't show stale content.
             if (result.toolCall && streamedSoFar) {
@@ -1939,6 +1999,7 @@ Output a NUMBERED list of 3-7 short steps. STRICT format rules:
                 }
                 else if ((name === 'write_local_file' || name === 'edit_file') && !/^\[?(ERRO|ERROR|CANCELLED|BLOCKED)/i.test(toolOutput)) {
                     verification.fileChanged(String(args.filePath || ''));
+                    changedFiles.add(String(args.filePath || ''));
                 }
                 if (!READ_ONLY_TOOLS.has(name) && !/^\[?(ERRO|ERROR|CANCELLED|BLOCKED)/i.test(toolOutput)) {
                     const git = name === 'run_git' && !(0, shell_tools_1.isGitReadOnly)(String(args.subcommand || ''));

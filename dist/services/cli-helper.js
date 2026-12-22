@@ -48,7 +48,7 @@ const PAUSE_MS = 30 * 60 * 1000;
 const pausedUntil = new Map();
 const cliPaused = (helper) => (pausedUntil.get(helper.command) ?? 0) > Date.now();
 exports.cliPaused = cliPaused;
-const TIMEOUT_MS = 20 * 60 * 1000;
+const TIMEOUT_MS = 45 * 60 * 1000; // agora ele tambem recebe tarefas inteiras
 exports.DELEGATE = 'delegate_task';
 const delegateTool = (label) => ({
     name: exports.DELEGATE,
