@@ -528,7 +528,7 @@ Alteracoes fora do projeto sempre mostram o diff para aprovar, mesmo em AUTO. Ar
 
 Quando a conversa se aproxima do limite do modelo, as etapas antigas viram um resumo e o agente continua. Os seus pedidos e a lista de tarefas ficam sempre no contexto, e a saida completa das ferramentas pode ser consultada de novo durante a tarefa.
 
-A tarefa segue sozinha ate terminar, sem clique. Se ela deixar de avancar mesmo depois de mudar de estrategia, o agente para e diz o que concluiu e o que falta. Fora do modo AUTO, alteracoes e comandos ainda esperam a sua aprovacao; para um trabalho sem interacao, use o AUTO.
+A tarefa segue sozinha ate terminar, sem clique. Se ela deixar de avancar mesmo depois de mudar de estrategia, o agente para e diz o que concluiu e o que falta. Fora do modo AUTO, alteracoes e comandos ainda esperam a sua aprovacao; para um trabalho sem interacao, ligue o **Auto** na barra da caixa de mensagem ou use **Aceitar tudo (AUTO)** no cartao de aprovacao. A escolha vale na hora e e lembrada por projeto. Comandos perigosos e o que fica fora do projeto continuam pedindo permissao.
 
 Se resumir nao bastar, a conversa recomeca com o contexto base: o seu pedido, a lista de tarefas, os fatos descobertos e o que ja foi feito.
 

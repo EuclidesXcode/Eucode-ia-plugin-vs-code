@@ -200,7 +200,8 @@ function buildToolHandlers(
     onConfirmCommand: (req: ConfirmCommandRequest) => Promise<ConfirmCommandDecision>,
     onGetDiagnostics: () => string,
     onTodoUpdate: (todos: TodoItem[], intro?: string) => string,
-    autoMode: boolean,
+    // Lido a cada pedido: o usuario pode ligar o AUTO no meio da tarefa.
+    isAuto: () => boolean,
     filesReadThisRound: Set<string>,
     sessionApprovedCommands: Set<string>,
     // Aprovar a escrita de um arquivo uma vez dispensa nova confirmacao para
@@ -251,12 +252,12 @@ function buildToolHandlers(
         // Em AUTO so o que for classificado como perigoso pede aprovacao. Fora
         // dele, so 'safe' (ls, cat, npm test, node --version) dispensa, o mesmo
         // criterio dos subcomandos git de leitura.
-        const ask = outside || (autoMode ? safety.risk === 'dangerous' : safety.risk !== 'safe');
+        const ask = outside || (isAuto() ? safety.risk === 'dangerous' : safety.risk !== 'safe');
         if (!ask || sessionApprovedCommands.has(cmd)) { return null; }
         onStatus(`Aguardando sua aprovacao: ${cmd}`);
         const decision = await onConfirmCommand({ command: cmd, cwd: workDir });
         if (decision === 'block') {
-            return autoMode ? `[BLOCKED] User refused dangerous command: "${cmd}"` : `[BLOCKED] User refused to run: "${cmd}"`;
+            return isAuto() ? `[BLOCKED] User refused dangerous command: "${cmd}"` : `[BLOCKED] User refused to run: "${cmd}"`;
         }
         if (decision === 'session') {
             sessionApprovedCommands.add(cmd);
@@ -325,7 +326,7 @@ function buildToolHandlers(
                 if (before === null) {
                     // File doesn't exist yet — create it with new_string
                     const target = resolveFilePath(filePath, cwd);
-                    if ((!autoMode || isOutside(filePath)) && !sessionApprovedFiles.has(target)) {
+                    if ((!isAuto() || isOutside(filePath)) && !sessionApprovedFiles.has(target)) {
                         onStatus(`Aguardando sua aprovacao: ${path.basename(filePath)}`);
                         if (!await onConfirmWrite({ filePath, before, after: newString })) { return '[CANCELLED] User rejected the file change.'; }
                         sessionApprovedFiles.add(target);
@@ -346,7 +347,7 @@ function buildToolHandlers(
             // Nao vai se aplicar: devolve o erro ao modelo sem parar para o usuario aprovar.
             if (before !== null && before.split(oldString).length !== 2) { return editLocalFile(filePath, oldString, newString, cwd); }
 
-            if (autoMode && !isOutside(filePath)) {
+            if (isAuto() && !isOutside(filePath)) {
                 onStatus(`Editando: ${path.basename(filePath)}`);
                 const editResult = editLocalFile(filePath, oldString, newString, cwd);
                 fileCache.delete(resolveFilePath(filePath, cwd));
@@ -404,7 +405,7 @@ function buildToolHandlers(
             }
 
             content = content.replace(/^\/\/ REMOVAL_CONFIRMED[^\n]*\n?/, '');
-            if (autoMode && !isOutside(filePath)) {
+            if (isAuto() && !isOutside(filePath)) {
                 onStatus(`Gravando: ${path.basename(filePath)}`);
                 const writeResult = writeLocalFile(filePath, content, cwd);
                 fileCache.delete(resolveFilePath(filePath, cwd));
@@ -495,7 +496,7 @@ function buildToolHandlers(
             const isReadOnly = isGitReadOnly(subcommand);
             subcommand = (await sign(`git ${subcommand}`, workDir)).slice(4);
 
-            if (access.isOutside(workDir) ? !isReadOnly || !access.isAllowed(workDir) : !isReadOnly && !autoMode) {
+            if (access.isOutside(workDir) ? !isReadOnly || !access.isAllowed(workDir) : !isReadOnly && !isAuto()) {
                 onStatus(`Aguardando sua aprovacao: git ${subcommand}`);
                 const decision = await onConfirmCommand({ command: `git ${subcommand}`, cwd: workDir });
                 if (decision === 'block') {
@@ -737,19 +738,20 @@ export async function runAgentLoop(
     // Pastas abertas no editor. Fora delas o acesso pede permissao.
     workspaceRoots: string[] = [defaultCwd],
     // windowUnknown: o modelo ainda nao estava carregado, o orcamento e um palpite.
-    options: { windowUnknown?: boolean; windowLimit?: number; signSkip?: string | null; cliHelper?: { cli: CliHelper; ask: boolean }; verify?: boolean; image?: ImageInput } = {}
+    options: { windowUnknown?: boolean; windowLimit?: number; signSkip?: string | null; cliHelper?: { cli: CliHelper; ask: boolean }; isAuto?: () => boolean; verify?: boolean; image?: ImageInput } = {}
 ): Promise<string> {
     // CHAT mode skips all coding-agent ceremony: no AUTO/HYBRID guards
     // applied, no RAG, no session memory injection, no workspace context.
     // The system prompt is just the conversational instructions.
-    const effectiveAutoMode = chatMode ? false : autoMode;
+    const readAuto = (): boolean => !chatMode && (options.isAuto?.() ?? autoMode);
+    let effectiveAutoMode = readAuto(); // atualizado a cada passo
     const effectiveHybridConfig = chatMode ? undefined : hybridConfig;
 
     // Bloco do modo AUTO: conciso e em PT-BR. Modelo pequeno segue melhor 4
     // princípios curtos do que 25 linhas com MAIÚSCULAS e "NEVER/ALWAYS"
     // repetidos. O detalhe da sequência de build é tratado em runtime pelos
     // guards (ExecutionGuardService), não empurrado preventivamente aqui.
-    const autoBlock = effectiveAutoMode
+    const autoBlock = (): string => effectiveAutoMode
         ? `\nModo AUTO ativo:
 - Execute a tarefa de ponta a ponta sem perguntar nada ao usuário.
 - Depois de escrever arquivos, rode o build/teste para verificar (npm run build, npm test, tsc...).
@@ -867,7 +869,7 @@ export async function runAgentLoop(
     const baseSystem = (): string => chatMode
         ? CHAT_SYSTEM_PROMPT
         : [
-            SYSTEM_PROMPT + autoBlock, tight < 2 ? catalog : '', tight < 2 || targetsMcp() ? mcpNote : '', computerNote, helperOffered() ? helperNote : '',
+            SYSTEM_PROMPT + autoBlock(), tight < 2 ? catalog : '', tight < 2 || targetsMcp() ? mcpNote : '', computerNote, helperOffered() ? helperNote : '',
             trimMiddle(memorySummary, [Infinity, 1000, 600, 300][tight]), tight < 1 ? projectIntelSummary : '',
             tight < 2 ? ragContext : '', trimMiddle(contextBlock, [Infinity, 1500, 1000, 700][tight]),
         ].filter(Boolean).join('\n\n');
@@ -1030,7 +1032,7 @@ export async function runAgentLoop(
             return same
                 ? `[SEM MUDANCA] A lista ja estava assim. Nao a reenvie nem releia arquivos: execute agora "${now.content}" com a ferramenta que altera ou testa.${how}`
                 : `[OK] Lista atualizada. Proximo passo: "${now.content}".${how}`;
-        }, effectiveAutoMode, filesReadThisRound, sessionApprovedCommands,
+        }, readAuto, filesReadThisRound, sessionApprovedCommands,
         sessionApprovedFiles, fileCache, dirCache, counters, onFileTouched, sessionId, contextTokenBudget,
         access, workspaceRoots, options.signSkip ?? null,
         browser ? { browser, look, onShot: image => { lastShot = image; }, signal } : null
@@ -1620,6 +1622,7 @@ Output a NUMBERED list of 3-7 short steps. STRICT format rules:
     autoContinueLoop: while (true) {
     while (++step <= maxSteps) {
         if (signal?.aborted) { emitTelemetry(); return '[INTERRUPTED] Execution cancelled by user.'; }
+        effectiveAutoMode = readAuto();
 
         if (injectedMessages.length > 0) {
             const incoming = injectedMessages.splice(0);

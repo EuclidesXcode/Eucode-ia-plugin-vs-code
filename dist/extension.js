@@ -71,6 +71,7 @@ class EucodeViewProvider {
         // Mensagens enviadas enquanto a tarefa ainda esta sendo preparada.
         this._earlyMessages = [];
         this._busy = false;
+        this._autoMode = false;
         this._windowFocused = true;
         this._voiceServer = null;
         this._injectFromVoice = null;
@@ -350,6 +351,7 @@ class EucodeViewProvider {
                 return;
             }
             if (message?.command === 'webview_ready') {
+                webviewView.webview.postMessage({ command: 'auto_state', on: this._context.workspaceState.get(AUTO_KEY, false) });
                 this._webview = webviewView.webview;
                 webviewView.webview.postMessage(this._skills.state());
                 if (this._showMcpWhenReady) {
@@ -750,6 +752,13 @@ class EucodeViewProvider {
                 }
                 return;
             }
+            // Liga ou desliga na hora, inclusive com a tarefa em andamento. A
+            // escolha vale para este projeto e sobrevive a recarga da janela.
+            if (message?.command === 'set_auto') {
+                this._autoMode = message.on === true;
+                await this._context.workspaceState.update(AUTO_KEY, this._autoMode);
+                return;
+            }
             if (message?.command === 'stop') {
                 this._abortController?.abort();
                 return;
@@ -772,6 +781,7 @@ class EucodeViewProvider {
                 return;
             }
             this._busy = true;
+            this._autoMode = !!message.autoMode;
             try {
                 this._sessionHistory = this._historyManager.append(this._sessionHistory, { role: 'user', content: message.text, timestamp: Date.now(), hasImage: !!message.image, mode: userMode });
                 const endpoint = (0, settings_1.buildApiEndpoint)(this._settings);
@@ -879,6 +889,7 @@ class EucodeViewProvider {
                     windowUnknown: loaded === null,
                     image: message.image?.base64 ? message.image : undefined,
                     verify: this._settings.verifyBeforeDone,
+                    isAuto: () => this._autoMode,
                     signSkip: this._settings.signCommits ? this._settings.signCommitsSkip : null,
                     cliHelper: cli ? { cli, ask: this._settings.cliHelperMode === 'ask' } : undefined,
                 });
@@ -923,6 +934,7 @@ class EucodeViewProvider {
 EucodeViewProvider.viewType = 'eucode-ia.chatView';
 // Quanto uma mensagem espera por servidores MCP que ainda estao conectando.
 const MCP_WAIT_MS = 8000;
+const AUTO_KEY = 'eucode.autoMode';
 const MCP_TRUSTED_KEY = 'eucode.mcpTrustedServers';
 const MCP_SAMPLE = `{
   "mcpServers": {

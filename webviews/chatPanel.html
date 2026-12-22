@@ -292,6 +292,8 @@
         button.composer-chip:hover { background: var(--hover); color: var(--fg); }
         #modes-btn { flex-shrink: 0; }
         .modes-summary.has-active { color: var(--brand); }
+        #auto-chip { flex-shrink: 0; }
+        #auto-chip.on { color: var(--brand); border-color: var(--brand); }
         #model-btn { flex: 0 1 auto; }
         #model-name { overflow: hidden; text-overflow: ellipsis; }
         #token-counter { flex-shrink: 0; }
@@ -928,6 +930,7 @@
                 <button id="image-btn" class="icon-btn" title="Anexar imagem" aria-label="Anexar imagem"><svg class="ico" viewBox="0 0 16 16"><path d="M8 3v10M3 8h10"/></svg></button>
                 <button id="slash-btn" class="icon-btn" title="Comandos (/)" aria-label="Comandos"><svg class="ico" viewBox="0 0 16 16"><path d="M2.5 2.5h11v11h-11zM9.5 5l-3 6"/></svg></button>
                 <button id="modes-btn" class="composer-chip" title="Modos do agente"><span id="modes-summary" class="modes-summary"></span></button>
+                <button id="auto-chip" class="composer-chip" aria-pressed="false"></button>
                 <button id="model-btn" class="composer-chip" title="Modelo e configuracoes"><span id="model-name"></span></button>
                 <span id="token-counter" class="composer-chip" title="Tokens usados nesta sessao">0 tokens</span>
                 <div id="context-bar"></div>
@@ -1636,6 +1639,7 @@
         const modeChatBtn = document.getElementById('mode-chat');
         const modeAutoToggle = document.getElementById('mode-auto');
         const modeHybridToggle = document.getElementById('mode-hybrid');
+        const autoChip = document.getElementById('auto-chip');
         // Hidden compat refs for any legacy code still touching these IDs
         const autoBtn = document.getElementById('auto-btn');
         const hybridBtn = document.getElementById('hybrid-btn');
@@ -1660,12 +1664,16 @@
             const parts = [];
             if (chatMode) { parts.push('CHAT'); }
             else {
-                if (autoMode) { parts.push('Auto'); }
                 if (hybridMode) { parts.push('Hybrid'); }
             }
             modesSummary.textContent = chatMode ? 'Chat' : ['Dev', ...parts].join(' · ');
             modesSummary.classList.toggle('has-active', !chatMode && parts.length > 0);
             modesSummary.classList.toggle('chat', chatMode);
+            autoChip.style.display = chatMode ? 'none' : '';
+            autoChip.textContent = autoMode ? 'Auto ligado' : 'Auto';
+            autoChip.classList.toggle('on', autoMode);
+            autoChip.setAttribute('aria-pressed', String(autoMode));
+            autoChip.title = autoMode ? 'O agente edita e executa sem pedir aprovacao. Clique para desligar.' : 'Clique para o agente editar e executar sem pedir aprovacao.';
         }
 
         modesBtn.addEventListener('click', (e) => {
@@ -1691,9 +1699,9 @@
         // o usuario precisa saber disso antes de ativar. Nao usa modal (alert)
         // pra nao virar friccao a cada toggle; e uma nota discreta no chat.
         let autoWarningShown = false;
-        modeAutoToggle.addEventListener('change', () => {
-            if (chatMode) { modeAutoToggle.checked = false; return; }
-            autoMode = modeAutoToggle.checked;
+        function setAuto(on) {
+            autoMode = on;
+            vscode.postMessage({ command: 'set_auto', on });
             if (autoMode && !autoWarningShown) {
                 autoWarningShown = true;
                 appendMessage(
@@ -1702,7 +1710,12 @@
                 );
             }
             updateModesUI();
+        }
+        modeAutoToggle.addEventListener('change', () => {
+            if (chatMode) { modeAutoToggle.checked = false; return; }
+            setAuto(modeAutoToggle.checked);
         });
+        autoChip.addEventListener('click', () => setAuto(!autoMode));
 
         modeHybridToggle.addEventListener('change', () => {
             if (chatMode) { modeHybridToggle.checked = false; return; }
@@ -2802,6 +2815,14 @@
             rejectBtn.addEventListener('click', () => decide(false));
             actions.appendChild(rejectBtn);
             actions.appendChild(acceptBtn);
+            if (!autoMode) {
+                const allBtn = document.createElement('button');
+                allBtn.className = 'confirm-accept-btn secondary';
+                allBtn.title = 'Aceita esta alteracao e liga o modo AUTO';
+                allBtn.innerHTML = '<span class="mi" style="font-size:14px">done_all</span>Aceitar tudo (AUTO)';
+                allBtn.addEventListener('click', () => { decide(true); setAuto(true); });
+                actions.appendChild(allBtn);
+            }
 
             card.appendChild(header);
             card.appendChild(diffView);
@@ -3345,6 +3366,9 @@
                 finalizeTerminal(msg.exitCode !== 0);
             } else if (msg.command === 'tool_result') {
                 renderToolResult(msg.name, msg.args, msg.output, msg.success, msg.image);
+            } else if (msg.command === 'auto_state') {
+                autoMode = msg.on === true;
+                updateModesUI();
             } else if (msg.command === 'confirm_write') {
                 clearStatus();
                 appendConfirmCard(msg.id, msg.filePath, msg.before, msg.after);
@@ -3646,7 +3670,7 @@
                     btn.innerHTML = '<span class="mi" style="font-size:14px">replay</span>Continuar tarefa';
                     btn.addEventListener('click', () => {
                         btn.disabled = true;
-                        vscode.postMessage({ command: 'user_input', text: 'Continue a tarefa de onde parou. Voce nao terminou — execute as proximas etapas ate o build passar com sucesso.', autoMode: true });
+                        vscode.postMessage({ command: 'user_input', text: 'Continue a tarefa de onde parou. Voce nao terminou — execute as proximas etapas ate o build passar com sucesso.', autoMode });
                     });
                     container.appendChild(btn);
                 };

@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.4.1
+
+- **AUTO de volta a vista** — o botao **Auto** fica na barra da caixa de mensagem: um clique e o agente edita e executa sem pedir aprovacao. Antes estava escondido dentro do botao Dev
+- **Vale na hora** — ligar ou desligar funciona tambem com a tarefa em andamento
+- **Fica ligado** — a escolha e lembrada por projeto, mesmo depois de recarregar a janela
+- **Aceitar tudo (AUTO)** — novo botao no cartao de aprovacao: aceita a alteracao e liga o AUTO
+- **Continuar tarefa** agora respeita o botao Auto; antes ligava o AUTO sem avisar
+
 ## 1.4.0
 
 - **NOVO: a tarefa continua sozinha ate terminar** — contexto cheio ou limite de passos nao param mais o trabalho nem pedem clique, em qualquer modo. O agente salva o contexto base, recomeca a partir dele e segue enquanto houver avanco

@@ -44,7 +44,7 @@ describe('continuidade, contexto e acesso ao computador', () => {
     });
     afterEach(() => fs.rmSync(base, { recursive: true, force: true }));
 
-    function run(prompt: string, o: { decision?: string; auto?: boolean; budget?: number; roots?: string[] } = {}) {
+    function run(prompt: string, o: { decision?: string; auto?: boolean; budget?: number; roots?: string[]; isAuto?: () => boolean } = {}) {
         let inject!: (m: { text: string }) => void;
         const confirm = jest.fn(async (_r: any) => (o.decision ?? 'once') as any);
         const write = jest.fn(async (_r: any) => true);
@@ -52,7 +52,7 @@ describe('continuidade, contexto e acesso ao computador', () => {
         const done = runAgentLoop(
             prompt, '', project, url, {}, [], s => { status.push(s); }, () => {}, () => {}, () => {}, write, confirm, () => '', t => { todos.push(t); },
             'm', !!o.auto, undefined, h => { inject = h; }, 'lmstudio', undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined,
-            'sessao', false, 50, false, 'chroma', undefined, undefined, o.budget ?? 8192, undefined, undefined, undefined, o.roots ?? [project]
+            'sessao', false, 50, false, 'chroma', undefined, undefined, o.budget ?? 8192, undefined, undefined, undefined, o.roots ?? [project], { isAuto: o.isAuto }
         );
         return { done, confirm, write, status, todos, inject: (m: string) => inject({ text: m }) };
     }
@@ -225,6 +225,15 @@ describe('continuidade, contexto e acesso ao computador', () => {
         it('servidor que nao aceita desligar o raciocinio: repete sem o campo', async () => {
             reply = (b, n) => b.reasoning_effort ? { status: 400, error: { message: 'unsupported reasoning_effort' } } : n === 1 ? text('') : text('Certo?');
             expect(await run('faca').done).toBe('Certo?');
+        });
+
+        it('AUTO ligado ou desligado no meio da tarefa vale na hora', async () => {
+            let auto = false;
+            reply = (_b, n) => { auto = n === 2; return [write('a.txt'), write('b.txt'), write('c.txt')][n - 1] ?? text('Ok?'); };
+            const r = run('crie', { isAuto: () => auto });
+            await r.done;
+            expect(r.write.mock.calls.map(c => path.basename(c[0].filePath))).toEqual(['a.txt', 'c.txt']);
+            expect(fs.existsSync(path.join(project, 'b.txt'))).toBe(true);
         });
 
         it('modelo fora do ar no meio da tarefa: espera e segue', async () => {
