@@ -46,6 +46,19 @@ describe('validacao antes de concluir', () => {
         expect(v.note()).toContain('Validacao incompleta');
     });
 
+    it('script de pagina estatica se confere na pagina que o usa', () => {
+        const html = put('p/index.html', '<script src="js/chat.js"></script>');
+        const v = new Verification([root], true);
+        v.fileChanged(put('p/js/chat.js'));
+        expect(v.staticPage).toBe(html);
+        expect(v.nextReminder(rel)).toContain(`check_page, usando url ${html}`);
+        expect(v.nextReminder(rel)).not.toContain('run_command');
+        const solto = new Verification([root], true);
+        solto.fileChanged(put('p/js/outro.js'));
+        expect(solto.staticPage).toBe('');
+        expect(solto.nextReminder(rel)).toContain('run_command');
+    });
+
     it('pede a tela so quando da para abrir', () => {
         const css = put('a.css'), html = put('site/index.html');
         const v = new Verification([root], true);

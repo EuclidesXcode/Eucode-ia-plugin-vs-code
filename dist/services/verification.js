@@ -115,6 +115,31 @@ function checksIn(dir) {
     catch { /* sem acesso */ }
     return null;
 }
+/** Pagina .html que carrega este .js ou .css, em projeto sem servidor nem build. */
+function pageUsing(file, roots) {
+    if (!/\.(js|mjs|css)$/i.test(file)) {
+        return null;
+    }
+    const full = path.resolve(roots[0] ?? '.', file);
+    const root = roots.map(r => path.resolve(r)).find(r => full.startsWith(r + path.sep));
+    if (!root) {
+        return null;
+    }
+    for (let dir = path.dirname(full);; dir = path.dirname(dir)) {
+        try {
+            for (const f of fs.readdirSync(dir).filter(n => /\.html?$/i.test(n)).slice(0, 20)) {
+                const page = path.join(dir, f);
+                if (fs.statSync(page).size < 2000000 && fs.readFileSync(page, 'utf8').includes(path.basename(full))) {
+                    return page;
+                }
+            }
+        }
+        catch { /* sem acesso */ }
+        if (dir === root) {
+            return null;
+        }
+    }
+}
 class Verification {
     constructor(roots, canOpenPages) {
         this.roots = roots;
@@ -132,6 +157,14 @@ class Verification {
             return;
         }
         const checks = findChecks(file, this.roots);
+        // Script ou estilo de uma pagina estatica se testa abrindo a pagina.
+        const host = this.canOpenPages && !checks?.dev && !checks?.commands.length ? pageUsing(file, this.roots) : null;
+        if (host) {
+            this.page = 'pending';
+            this.pageFile = host;
+            this.pageDev = undefined;
+            return;
+        }
         if (isCode) {
             if (checks) {
                 this.projects.set(checks.dir, checks);
@@ -158,6 +191,8 @@ class Verification {
     pageChecked(ok) { this.page = ok ? 'ok' : 'failed'; }
     /** O projeto alterado tem teste, checagem de tipos ou build para rodar. */
     get hasCommands() { return [...this.projects.values()].some(p => p.commands.length > 0); }
+    /** Arquivo .html a conferir, quando a tela abre sem servidor. */
+    get staticPage() { return this.page !== 'none' && !this.pageDev ? this.pageFile : ''; }
     get touchedPage() { return this.page !== 'none'; }
     get codeOpen() { return this.code === 'pending' || this.code === 'failed'; }
     get pageOpen() { return this.page === 'pending' || this.page === 'failed'; }

@@ -17,6 +17,7 @@ export interface AIResponse {
     partialText?: string;
     errorReason?: 'rate_limit' | 'context_too_large' | 'auth' | 'timeout' | 'connection' | 'server_error' | 'unknown';
     errorDetail?: string;
+    overflow?: { requested?: number; window?: number };
 }
 
 // Tolerantly parses a JSON chunk that may have junk appended (a second
@@ -75,6 +76,15 @@ export function describeError(error: unknown): string {
     return e.message || e.errors?.map(describeError).join('; ') || e.code || e.name;
 }
 
+/** Tamanho do pedido e da janela, quando o servidor informa ao recusar por tamanho. */
+export function parseOverflow(raw: string): { requested?: number; window?: number } {
+    const num = (re: RegExp) => { const n = Number(raw.match(re)?.slice(1).find(Boolean)); return n > 0 ? n : undefined; };
+    return {
+        requested: num(/request \((\d+) tokens\)|n_prompt_tokens\W{1,4}(\d+)|n_keep: ?(\d+)|resulted in (\d+)|too long: (\d+)/i),
+        window: num(/context size \((\d+)|n_ctx\W{1,4}(\d+)|context length is (\d+)|> (\d+) maximum/i),
+    };
+}
+
 // Maps a raw error message from the HTTP layer into a structured reason.
 // Used by both callAI and callAnthropicAI to produce consistent diagnostics.
 export function classifyApiError(rawMessage: string): { reason: AIResponse['errorReason']; userMessage: string } {
@@ -83,13 +93,13 @@ export function classifyApiError(rawMessage: string): { reason: AIResponse['erro
         return { reason: 'rate_limit', userMessage: 'Limite de chamadas atingido no provedor (rate limit). Aguarde alguns segundos e tente novamente, ou troque para outro provedor.' };
     }
     if (/context.{0,20}(length|window|too large|size|overflow)|overflows|n_ctx|exceeds? .{0,20}(max|maximum) (tokens|context)|prompt is too long|token limit/.test(m)) {
-        return { reason: 'context_too_large', userMessage: 'A conversa excedeu o limite de tokens do modelo. Inicie uma nova sessao ou reduza arquivos abertos no editor.' };
+        return { reason: 'context_too_large', userMessage: 'O pedido nao coube na janela de contexto do modelo.' };
     }
     if (/\b401\b|\b403\b|unauthorized|forbidden|invalid api key|authentication/.test(m)) {
         return { reason: 'auth', userMessage: 'API key invalida ou sem permissao. Verifique a configuracao do provedor.' };
     }
     // Antes de timeout e conexao: o motor do LM Studio caiu, mas o servidor responde.
-    if (/compute error|engine protocol|predict stream|out of memory|oom|failed to (load|run) model/.test(m)) {
+    if (/compute error|engine protocol|\bterminated\b|bad allocation|model.{0,20}(crashed|unloaded)|predict stream|out of memory|oom|failed to (load|run) model/.test(m)) {
         return { reason: 'server_error', userMessage: 'O modelo local falhou ao gerar a resposta (erro de compute no LM Studio). Isso costuma ser falta de memoria (VRAM/RAM) ou o modelo instavel. Tente: recarregar o modelo no LM Studio, usar um quant menor, ou reduzir o contexto.' };
     }
     if (/timeout|timed out|etimedout/.test(m)) {
@@ -566,6 +576,7 @@ export async function callAI(
             partialText: stripSpecialTokens(textAcc),
             errorReason: reason,
             errorDetail: userMessage,
+            ...(reason === 'context_too_large' ? { overflow: parseOverflow(rawMessage) } : {}),
         };
     }
 }
@@ -710,6 +721,7 @@ export async function callAnthropicAI(
             partialText: stripSpecialTokens(textAcc),
             errorReason: reason,
             errorDetail: userMessage,
+            ...(reason === 'context_too_large' ? { overflow: parseOverflow(rawMessage) } : {}),
         };
     }
 }

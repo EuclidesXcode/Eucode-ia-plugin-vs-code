@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.3.0
+
+- **Correcao: "A conversa excedeu o limite de tokens"** — com janela pequena, as instrucoes, ferramentas, erros do editor e historico ja quase enchiam o contexto, e so as etapas da tarefa eram resumidas. Agora o pedido e ajustado antes de cada envio: sai primeiro o que ajuda menos, e a sua mensagem nunca e descartada. Se o servidor recusar, o agente le o tamanho real na resposta, ajusta e tenta de novo
+- **Correcao: resposta como se voce nao tivesse escrito nada** — o LM Studio pode cortar o meio de um pedido grande demais sem avisar, e a sua mensagem podia ir junto. O ajuste antes do envio evita isso
+- **NOVO: contexto reiniciado sem perder a base** — quando resumir nao basta, a conversa recomeca com o pedido, a lista de tarefas, os fatos descobertos e o que ja foi feito, e a tarefa continua
+- **NOVO: contexto base no MCP de memoria** — com o servidor `memory` ligado, esse contexto e salvo nele, em um registro por projeto. Em uma conversa nova, "continue de onde parou" recupera o registro
+- **O modelo local faz o trabalho; o CLI e so apoio** — o Claude Code ou o Codex so e oferecido em trabalho grande, quando voce pede ou depois de erros repetidos. Se ele falhar ou atingir o limite de uso, o modelo local assume na hora, e o CLI fica 30 minutos fora
+- **Janela de contexto sempre atual** — o LM Studio pode recarregar o modelo com outro tamanho depois de uma queda. O Eucode percebe, inclusive no meio da tarefa, e o valor informado nas configuracoes nunca passa do que esta carregado
+- **Correcao: queda do motor do LM Studio** ("terminated") agora tambem e tentada de novo
+- **Correcao: validacao de pagina estatica** — mudou um `.js` ou `.css`, o agente confere a pagina que o usa, sem deixar um servidor aberto
+- **Historico mais limpo** — avisos de erro e chamadas de ferramenta cruas nao voltam mais para o modelo
+
 ## 1.2.0
 
 - **NOVO: o agente valida antes de entregar** — depois de alterar codigo, ele roda os testes, a checagem de tipos ou o build do projeto; sem nada disso, executa o que mudou. Se algo falhar, corrige e valida de novo. Se terminar sem validar, a resposta avisa. Da para desligar em Configuracoes > Validar antes de concluir

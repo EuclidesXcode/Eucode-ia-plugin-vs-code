@@ -7,6 +7,7 @@
 // consulta de novo com `recall`. Mensagens do usuario nunca sao descartadas.
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.TaskContext = exports.RECALL = void 0;
+exports.trimMiddle = trimMiddle;
 exports.RECALL = {
     name: 'recall',
     description: 'Consulta de novo a saida completa de uma ferramenta ja executada nesta tarefa, pelo numero (#id).',
@@ -31,6 +32,16 @@ const oneLine = (s, max) => {
     const t = s.replace(/\s+/g, ' ').trim();
     return t.length > max ? `${t.slice(0, max - 1)}…` : t;
 };
+/** Mantem o comeco e o fim. */
+function trimMiddle(s, max) {
+    if (s.length <= max) {
+        return s;
+    }
+    const note = `\n[... ${s.length - max} caracteres cortados para caber na janela do modelo ...]\n`;
+    const room = Math.max(0, max - note.length);
+    const head = Math.ceil(room * 0.6);
+    return s.slice(0, head) + note + (room > head ? s.slice(head - room) : '');
+}
 const sizeOf = (m) => (m.content?.length ?? 0) + (m.tool_calls ? JSON.stringify(m.tool_calls).length : 0);
 const total = (list) => list.reduce((acc, m) => acc + sizeOf(m), 0);
 class TaskContext {
@@ -42,7 +53,9 @@ class TaskContext {
         this.nextId = 1;
         this.ids = new WeakMap();
         this.pinned = new WeakSet();
-        this.charsPerToken = 3.5;
+        this.charsPerToken = TaskContext.lastRatio;
+        // Cai a cada recusa por tamanho: a estimativa estava otimista.
+        this.margin = 1;
     }
     get hasArchive() { return this.archive.size > 0; }
     /** Teto do resumo, em caracteres. */
@@ -83,11 +96,27 @@ class TaskContext {
     /** Ajusta a estimativa com a contagem real que o servidor devolveu. */
     observe(chars, promptTokens) {
         if (promptTokens > 200) {
-            this.charsPerToken = Math.min(5, Math.max(2, chars / promptTokens));
+            this.charsPerToken = TaskContext.lastRatio = Math.min(5, Math.max(2, chars / promptTokens));
         }
     }
+    /** O servidor recusou por tamanho. Devolve a janela que passa a valer. */
+    overflowed(chars, requested, window) {
+        if (window) {
+            this.budget = window;
+        }
+        this.margin *= 0.85;
+        if (requested) {
+            this.charsPerToken = Math.min(this.charsPerToken, Math.max(1.5, chars / requested));
+        }
+        return this.budget;
+    }
+    /** A janela real foi lida do servidor. */
+    setWindow(window) { this.budget = window; }
+    size(messages) { return total(messages); }
+    /** A parte que nenhum resumo tira (instrucoes, historico, ferramentas) deixa pouco espaco para trabalhar? */
+    isCrowded(fixedChars) { return fixedChars > this.limitChars * 0.7; }
     // Sobra espaco para a resposta.
-    get limitChars() { return this.budget * 0.75 * this.charsPerToken; }
+    get limitChars() { return this.budget * 0.75 * this.charsPerToken * this.margin; }
     isFull(messages, toolChars) { return total(messages) + toolChars > this.limitChars; }
     /**
      * Compacta o que veio depois de `messages[start]` (o pedido do usuario).
@@ -125,6 +154,38 @@ class TaskContext {
         await this.absorb(dropped, summarize);
         messages.splice(start + 1, messages.length - start - 1, ...old.filter(isPinned).flat(), ...units.slice(cut).flat());
         return true;
+    }
+    /** Ultimo recurso: corta os maiores textos depois de `from` ate caber. Saidas de ferramenta primeiro, pedidos do usuario por ultimo. */
+    squeeze(messages, from, toolChars) {
+        const MIN = 400;
+        let changed = false;
+        for (const roles of [['tool'], ['tool', 'assistant'], ['tool', 'assistant', 'user']]) {
+            for (let i = 0; i < 200 && this.isFull(messages, toolChars); i++) {
+                const big = messages.slice(from).filter(m => roles.includes(m.role) && sizeOf(m) > MIN * 1.5)
+                    .sort((a, b) => sizeOf(b) - sizeOf(a)).find(m => this.halve(m, MIN));
+                if (!big) {
+                    break;
+                }
+                changed = true;
+            }
+        }
+        return changed;
+    }
+    halve(m, min) {
+        const before = sizeOf(m);
+        if (m.content && m.content.length > min) {
+            const id = this.ids.get(m);
+            m.content = trimMiddle(m.content.replace(/\n\[Completo: recall #\d+\]$/, ''), Math.max(min, Math.floor(m.content.length / 2))) + (id ? `\n[Completo: recall #${id}]` : '');
+        }
+        for (const call of m.tool_calls ?? []) {
+            // Continua sendo JSON valido: so os textos longos encolhem.
+            try {
+                const args = JSON.parse(call.function.arguments, (_k, v) => typeof v === 'string' && v.length > 200 ? trimMiddle(v, Math.max(200, Math.floor(v.length / 2))) : v);
+                call.function.arguments = JSON.stringify(args);
+            }
+            catch { /* fica como esta */ }
+        }
+        return sizeOf(m) < before;
     }
     describe(unit, max) {
         const [first, output] = unit;
@@ -173,3 +234,5 @@ class TaskContext {
     }
 }
 exports.TaskContext = TaskContext;
+// Ultima proporcao medida: a primeira chamada da proxima tarefa ja sai certa.
+TaskContext.lastRatio = 3.2;

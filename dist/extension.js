@@ -862,10 +862,12 @@ class EucodeViewProvider {
                 // Janela de contexto: a do usuario; senao a que o servidor local
                 // carregou; senao o padrao do provedor.
                 const configured = this._settings.contextTokenBudget;
+                // O valor informado nunca passa do que esta carregado de verdade: o
+                // LM Studio pode recarregar o modelo com uma janela menor.
+                const loaded = await (0, api_client_1.detectContextWindow)(this._settings.provider, endpoint, authHeaders, activeModel);
                 const contextBudget = (0, constants_1.clampContextBudget)(configured > 0
-                    ? configured
-                    : await (0, api_client_1.detectContextWindow)(this._settings.provider, endpoint, authHeaders, activeModel)
-                        ?? (0, constants_1.defaultContextBudgetForProvider)(this._settings.provider));
+                    ? Math.min(configured, loaded ?? configured)
+                    : loaded ?? (0, constants_1.defaultContextBudgetForProvider)(this._settings.provider));
                 const { cliHelperMode, cliHelperName } = this._settings;
                 const cli = cliHelperMode === 'off' || userMode === 'chat' || !vscode.workspace.isTrusted ? undefined
                     : (await (0, cli_helper_1.detectCliHelpers)()).find(h => cliHelperName === 'any' || h.name === cliHelperName);
@@ -873,6 +875,8 @@ class EucodeViewProvider {
                     this._injectMessage = handler;
                     this._earlyMessages.splice(0).forEach(handler);
                 }, this._settings.provider, this._settings.apiKey, this._settings.enabledTools, notifyStreamChunk, notifyTelemetry, this._settings.ragEnabled ? this._settings.ragEndpoint : undefined, this._settings.ragEnabled ? this._settings.ragCollection : undefined, notifyLiveTelemetry, openFileInEditor, hybridConfig, notifyHybridActivity, this._historyManager.getActiveId(), !!message.chatMode, this._settings.hybridIntensity, this._settings.projectIntelEnabled, this._settings.ragProvider, this._settings.ragEnabled ? this._settings.ragEmbedHost : undefined, this._settings.ragEnabled ? this._settings.ragEmbedModel : undefined, contextBudget, (name, toolArgs, output, success, image) => webviewView.webview.postMessage({ command: 'tool_result', name, args: toolArgs, output, success, image }), this._mcp, this._skills.access(() => webviewView.webview.postMessage(this._skills.state())), ctx.roots, {
+                    windowLimit: configured > 0 ? configured : undefined,
+                    windowUnknown: loaded === null,
                     image: message.image?.base64 ? message.image : undefined,
                     verify: this._settings.verifyBeforeDone,
                     signSkip: this._settings.signCommits ? this._settings.signCommitsSkip : null,

@@ -903,10 +903,12 @@ class EucodeViewProvider implements vscode.WebviewViewProvider {
                 // Janela de contexto: a do usuario; senao a que o servidor local
                 // carregou; senao o padrao do provedor.
                 const configured = this._settings.contextTokenBudget;
+                // O valor informado nunca passa do que esta carregado de verdade: o
+                // LM Studio pode recarregar o modelo com uma janela menor.
+                const loaded = await detectContextWindow(this._settings.provider, endpoint, authHeaders, activeModel);
                 const contextBudget = clampContextBudget(configured > 0
-                    ? configured
-                    : await detectContextWindow(this._settings.provider, endpoint, authHeaders, activeModel)
-                        ?? defaultContextBudgetForProvider(this._settings.provider));
+                    ? Math.min(configured, loaded ?? configured)
+                    : loaded ?? defaultContextBudgetForProvider(this._settings.provider));
 
                 const { cliHelperMode, cliHelperName } = this._settings;
                 const cli = cliHelperMode === 'off' || userMode === 'chat' || !vscode.workspace.isTrusted ? undefined
@@ -947,6 +949,8 @@ class EucodeViewProvider implements vscode.WebviewViewProvider {
                     this._skills.access(() => webviewView.webview.postMessage(this._skills.state())),
                     ctx.roots,
                     {
+                        windowLimit: configured > 0 ? configured : undefined,
+                        windowUnknown: loaded === null,
                         image: message.image?.base64 ? message.image : undefined,
                         verify: this._settings.verifyBeforeDone,
                         signSkip: this._settings.signCommits ? this._settings.signCommitsSkip : null,

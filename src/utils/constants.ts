@@ -20,13 +20,14 @@ export const CONTEXT_TOKEN_BUDGET = 8192;
 // Default de orcamento de contexto POR PROVEDOR. O usuario pode sobrescrever na
 // UI (setting contextTokenBudget); ao trocar de provedor, a UI sugere este
 // default. Racional:
-//   - lmstudio: janela tipica de modelo pequeno local, conservador (2048)
+//   - lmstudio: so vale com o modelo descarregado (sem janela para detectar);
+//     o tamanho real e lido logo depois da primeira resposta
 //   - mlx: servidores MLX abrem janelas grandes; modelos Qwen suportam 32k
 //     nativo, mas o KV cache come RAM — 8192 e o sweet spot p/ 16GB
 //   - ollama: default do Ollama e 2048/4096 dependendo do modelo; conservador
 //   - anthropic: modelo cloud com janela enorme — nao ha razao p/ apertar
 export const PROVIDER_CONTEXT_DEFAULTS: Record<string, number> = {
-    lmstudio: 2048,
+    lmstudio: 4096,
     mlx: 8192,
     ollama: 4096,
     anthropic: 32768,

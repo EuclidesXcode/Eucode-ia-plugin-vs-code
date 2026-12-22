@@ -528,11 +528,17 @@ Alteracoes fora do projeto sempre mostram o diff para aprovar, mesmo em AUTO. Ar
 
 Quando a conversa se aproxima do limite do modelo, as etapas antigas viram um resumo e o agente continua. Os seus pedidos e a lista de tarefas ficam sempre no contexto, e a saida completa das ferramentas pode ser consultada de novo durante a tarefa.
 
+Se resumir nao bastar, a conversa recomeca com o contexto base: o seu pedido, a lista de tarefas, os fatos descobertos e o que ja foi feito.
+
+Com o servidor MCP `memory` ligado (esta na Loja), o contexto base tambem e salvo nele, sem pedir aprovacao, em um registro por projeto chamado `eucode:<pasta>:<codigo>`. Em uma conversa nova, escreva "continue de onde parou" para recupera-lo. O Eucode nao altera outros registros.
+
+Com menos de 16384 tokens, o Eucode reduz o que envia, e tarefas longas ficam mais lentas por causa dos resumos. Se a memoria do computador permitir, aumente o **Context Length** no LM Studio.
+
 Deixe o campo **Janela de contexto** vazio para o Eucode detectar o tamanho carregado no LM Studio ou no Ollama. Nos demais provedores, informe o valor real.
 
 ### Reforco do Claude Code ou do Codex
 
-Com o [Claude Code](https://code.claude.com) ou o [Codex](https://developers.openai.com/codex) instalado e com login feito, o Eucode encontra o programa sozinho. O agente local entrega a ele as partes pesadas, e tambem pede ajuda uma vez por tarefa quando um comando falha tres vezes seguidas ou ele trava.
+Com o [Claude Code](https://code.claude.com) ou o [Codex](https://developers.openai.com/codex) instalado e com login feito, o Eucode encontra o programa sozinho. O trabalho e do modelo local. O CLI e um apoio para partes grandes, para quando voce pedir por ele ou, uma vez por tarefa, quando um comando falha tres vezes seguidas ou o agente trava. Se o CLI falhar ou atingir o limite de uso da conta, o modelo local continua sozinho.
 
 - **Antes de usar, ele pergunta.** O codigo necessario sai do computador e conta no uso da sua conta. Em **Configuracoes > Reforco por CLI** voce muda para usar sem perguntar, escolhe qual programa ou desliga
 - **Os arquivos sao alterados direto**, sem o diff de aprovacao do Eucode. A lista do que mudou volta para o agente local, que roda build e testes

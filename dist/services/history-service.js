@@ -83,8 +83,9 @@ function stripUiSentinels(content) {
 }
 function buildMessagesFromHistory(entries, maxPairs = constants_1.MAX_HISTORY_PAIRS) {
     // Filtra entradas de erro para nao contaminar o contexto do modelo
-    const BAD_PREFIXES = ['ERRO DE CONEXAO', 'Nao foi possivel obter resposta', 'O agente atingiu o limite'];
-    const clean = entries.filter(e => !BAD_PREFIXES.some(p => e.content.startsWith(p)));
+    const BAD_PREFIXES = ['ERRO DE CONEXAO', 'Nao foi possivel obter resposta', 'O agente atingiu o limite', '⚠'];
+    // Chamada de ferramenta que vazou como texto: o modelo imitaria o formato.
+    const clean = entries.filter(e => !BAD_PREFIXES.some(p => e.content.startsWith(p)) && !(e.role === 'assistant' && /^\s*<\|?tool_call/.test(e.content)));
     return clean.slice(-maxPairs * 2).map(e => {
         const content = stripUiSentinels(e.content);
         if (e.hasImage && e.imageSummary) {

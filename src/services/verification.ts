@@ -59,6 +59,23 @@ function checksIn(dir: string): { commands: string[]; dev?: string } | null {
     return null;
 }
 
+/** Pagina .html que carrega este .js ou .css, em projeto sem servidor nem build. */
+function pageUsing(file: string, roots: string[]): string | null {
+    if (!/\.(js|mjs|css)$/i.test(file)) { return null; }
+    const full = path.resolve(roots[0] ?? '.', file);
+    const root = roots.map(r => path.resolve(r)).find(r => full.startsWith(r + path.sep));
+    if (!root) { return null; }
+    for (let dir = path.dirname(full); ; dir = path.dirname(dir)) {
+        try {
+            for (const f of fs.readdirSync(dir).filter(n => /\.html?$/i.test(n)).slice(0, 20)) {
+                const page = path.join(dir, f);
+                if (fs.statSync(page).size < 2_000_000 && fs.readFileSync(page, 'utf8').includes(path.basename(full))) { return page; }
+            }
+        } catch { /* sem acesso */ }
+        if (dir === root) { return null; }
+    }
+}
+
 type Status = 'none' | 'pending' | 'failed' | 'ok';
 
 export class Verification {
@@ -76,6 +93,9 @@ export class Verification {
         const isUi = UI.test(file) && !TEST_FILE.test(file);
         if (!isCode && !isUi) { return; }
         const checks = findChecks(file, this.roots);
+        // Script ou estilo de uma pagina estatica se testa abrindo a pagina.
+        const host = this.canOpenPages && !checks?.dev && !checks?.commands.length ? pageUsing(file, this.roots) : null;
+        if (host) { this.page = 'pending'; this.pageFile = host; this.pageDev = undefined; return; }
         if (isCode) {
             if (checks) { this.projects.set(checks.dir, checks); }
             this.code = 'pending';
@@ -99,6 +119,8 @@ export class Verification {
 
     /** O projeto alterado tem teste, checagem de tipos ou build para rodar. */
     get hasCommands(): boolean { return [...this.projects.values()].some(p => p.commands.length > 0); }
+    /** Arquivo .html a conferir, quando a tela abre sem servidor. */
+    get staticPage(): string { return this.page !== 'none' && !this.pageDev ? this.pageFile : ''; }
     get touchedPage(): boolean { return this.page !== 'none'; }
     private get codeOpen(): boolean { return this.code === 'pending' || this.code === 'failed'; }
     private get pageOpen(): boolean { return this.page === 'pending' || this.page === 'failed'; }

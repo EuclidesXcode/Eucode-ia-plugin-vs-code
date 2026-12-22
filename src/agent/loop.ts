@@ -1,7 +1,7 @@
 import * as os from 'os';
 import * as path from 'path';
 import * as fs from 'fs';
-import { modelIsBlind, callAI, callAnthropicAI, ToolCall, tryParseJsonChunk } from '../services/api-client';
+import { detectContextWindow, modelIsBlind, callAI, callAnthropicAI, ToolCall, tryParseJsonChunk } from '../services/api-client';
 import { queryRag, formatRagContext, RagProvider } from '../services/rag-client';
 import { callSupportProvider } from '../services/hybrid-client';
 import { loadSessionMemory, rememberApprovedCommand, rememberApprovedFile, rememberDecision, rememberLastTask, buildMemorySummary, dumpMemoryAsJson, detectAndRememberStack } from '../services/memory-service';
@@ -22,13 +22,14 @@ import { contextSanitizer } from '../services/context-sanitizer';
 import { ExecutionGuardService, ExecutionState, detectsCapabilityDenial } from '../services/execution-guard';
 import { OrchestrationMetrics } from '../services/orchestration-metrics';
 import { FactSheet } from '../services/fact-sheet';
-import { RECALL, Summarizer, TaskContext } from '../services/task-context';
+import { RECALL, Summarizer, TaskContext, trimMiddle } from '../services/task-context';
 import { shouldSign, signCommand } from '../services/commit-signature';
-import { CliHelper, DELEGATE, delegateTool, runCliHelper } from '../services/cli-helper';
+import { CliHelper, cliPaused, DELEGATE, delegateTool, runCliHelper } from '../services/cli-helper';
 import { hasToolCallMarkup, normalizeToolCall, parseGemmaToolCall } from './text-tool-call';
 import { extractPlan } from './plan-parser';
 import { isCheckCommand, Verification } from '../services/verification';
 import { CHECK_PAGE, CHECK_PAGE_TOOL, checkPage, findBrowser, Look, resolveTarget } from '../services/page-check';
+import { loadCheckpoint, saveCheckpoint } from '../services/mcp-checkpoint';
 import { isSensitivePath, PathAccess } from '../services/path-access';
 import { isExtractable, extractDocument } from '../services/document-extractor';
 import { executeBrowserAction } from '../tools/browser-tools';
@@ -110,6 +111,12 @@ export interface HybridConfig {
     apiKey: string;
     model?: string;
 }
+
+// Vale oferecer o CLI? So em trabalho grande, ou quando o usuario pede por ele.
+const wantsHelper = (task: string): boolean =>
+    /\b(claude|codex|cli|refor[cç]o)\b/i.test(task)
+    || /\b(refator\w*|migr(ar?|e|a[cç][aã]o)|reescrev\w*|arquitetura|do zero)\b/i.test(task)
+    || /\b(todos os|v[aá]rios|muitos) (arquivos|m[oó]dulos|componentes|telas|p[aá]ginas)\b|\b(projeto|sistema|app|aplicativo|m[oó]dulo) (inteir|complet)[oa]\b/i.test(task);
 
 // Extrai nomes de funções, classes, exports e variáveis exportadas de um bloco de código
 function extractSymbols(code: string): string[] {
@@ -723,7 +730,8 @@ export async function runAgentLoop(
     skillAccess?: SkillAccess,
     // Pastas abertas no editor. Fora delas o acesso pede permissao.
     workspaceRoots: string[] = [defaultCwd],
-    options: { signSkip?: string | null; cliHelper?: { cli: CliHelper; ask: boolean }; verify?: boolean; image?: ImageInput } = {}
+    // windowUnknown: o modelo ainda nao estava carregado, o orcamento e um palpite.
+    options: { windowUnknown?: boolean; windowLimit?: number; signSkip?: string | null; cliHelper?: { cli: CliHelper; ask: boolean }; verify?: boolean; image?: ImageInput } = {}
 ): Promise<string> {
     // CHAT mode skips all coding-agent ceremony: no AUTO/HYBRID guards
     // applied, no RAG, no session memory injection, no workspace context.
@@ -773,6 +781,16 @@ export async function runAgentLoop(
     if (!chatMode && sessionId) {
         detectAndRememberStack(sessionId);
         memorySummary = buildMemorySummary(sessionId);
+    }
+
+    // Conversa nova que retoma um trabalho: busca o contexto base guardado no MCP
+    // de memoria. Na mesma conversa, a memoria da sessao ja traz isso.
+    if (!chatMode && isFirstRoundOfSession && workspaceRoots.length > 0 && /\b(continu|retom|de onde (par|est)|onde par(ou|amos|ei)|tent\w* de novo)/i.test(userPrompt)) {
+        const saved = await loadCheckpoint(mcp, workspaceRoots[0], signal);
+        if (saved) {
+            onStatus('Contexto da tarefa anterior recuperado do MCP de memoria');
+            memorySummary = [memorySummary, `# TAREFA ANTERIOR NESTE PROJETO (registro para consulta; use se o pedido continuar dela)\n${saved}`].filter(Boolean).join('\n');
+        }
     }
 
     // ProjectIntel: scan workspace lazily and inject a compact symbol index
@@ -833,30 +851,37 @@ export async function runAgentLoop(
 
     const computerNote = `Voce pode ler e alterar arquivos em qualquer pasta deste computador com caminhos absolutos: o usuario aprova o que ficar fora do projeto. Se algo nao estiver no projeto, procure fora em vez de dizer que nao tem acesso. Pasta do usuario: ${os.homedir()}`;
 
-    const helperNote = !chatMode && workspaceRoots.length > 0 && options.cliHelper
-        ? `O ${options.cliHelper.cli.label} esta disponivel por ${DELEGATE}. Entregue a ele o que for pesado e fique com a coordenacao, os comandos e a verificacao.` : '';
+    const helperNote = options.cliHelper
+        ? `Faca o trabalho voce mesmo. O ${options.cliHelper.cli.label} (${DELEGATE}) e so um apoio para uma parte grande demais; se ele falhar, siga sozinho.` : '';
 
-    const systemContent = chatMode
+    // Quanto a parte fixa do pedido foi reduzida para caber na janela: 0 completa,
+    // 3 so o essencial. So sobe durante a tarefa.
+    let tight = 0;
+    const catalog = !chatMode && skillTools.includes(USE_SKILL) ? buildCatalog(skills, userPrompt, contextTokenBudget) : '';
+    const baseSystem = (): string => chatMode
         ? CHAT_SYSTEM_PROMPT
-        : [SYSTEM_PROMPT + autoBlock, skillTools.includes(USE_SKILL) ? buildCatalog(skills, userPrompt, contextTokenBudget) : '', mcpNote, computerNote, helperNote, memorySummary, projectIntelSummary, ragContext, contextBlock].filter(Boolean).join('\n\n');
+        : [
+            SYSTEM_PROMPT + autoBlock, tight < 2 ? catalog : '', tight < 2 || targetsMcp() ? mcpNote : '', computerNote, helperOffered() ? helperNote : '',
+            trimMiddle(memorySummary, [Infinity, 1000, 600, 300][tight]), tight < 1 ? projectIntelSummary : '',
+            tight < 2 ? ragContext : '', trimMiddle(contextBlock, [Infinity, 1500, 1000, 700][tight]),
+        ].filter(Boolean).join('\n\n');
     // In auto mode include only the last 1 history pair so the model knows what
     // the user was working on — skipping history entirely left it context-blind.
     // The round's own tool chain still grows large, so keep it to 1 pair max.
     const historySlice = sessionHistory.slice(0, -1);
-    const priorMessages = effectiveAutoMode
+    let priorMessages: Message[] = effectiveAutoMode
         ? buildMessagesFromHistory(historySlice.slice(-2))  // last user+assistant pair
         : buildMessagesFromHistory(historySlice, contextTokenBudget >= 32768 ? 6 : contextTokenBudget >= 8192 ? 3 : 1);
-    // systemContent é o conteúdo BASE (imutável). O fact sheet (fatos já
-    // descobertos) é anexado a ele a cada iteração via refreshSystemWithFacts,
-    // porque cresce ao longo da rodada e precisa sobreviver à poda das leituras.
-    const baseSystemContent = systemContent;
+    // O fact sheet (fatos já descobertos) é anexado ao system a cada iteração via
+    // refreshSystemWithFacts, porque cresce ao longo da rodada e precisa
+    // sobreviver à poda das leituras.
     const roundMessages: Message[] = [
-        { role: 'system', content: [baseSystemContent, skillBlock()].filter(Boolean).join('\n\n') },
+        { role: 'system', content: '' },
         ...priorMessages,
         { role: 'user', content: userPrompt },
     ];
     const taskCtx = new TaskContext(contextTokenBudget);
-    const taskStart = roundMessages.length - 1; // o pedido do usuario
+    let taskStart = roundMessages.length - 1; // o pedido do usuario
 
     // As imagens ficam fora de roundMessages: o base64 nao entra na conta do
     // contexto nem no resumo. Sao anexadas a mensagem na hora do envio.
@@ -872,6 +897,17 @@ export async function runAgentLoop(
     });
     let brokenCalls = 0;
     let serverFailures = 0;           // seguidas
+    let checkWindow = !!options.windowUnknown;
+    // O servidor carregou (ou recarregou) o modelo: a janela pode ser outra.
+    const syncWindow = async (): Promise<void> => {
+        checkWindow = false;
+        const loaded = await detectContextWindow(provider ?? '', endpoint, authHeaders, model);
+        const next = loaded && Math.min(loaded, options.windowLimit ?? loaded);
+        if (!next || next === contextTokenBudget) { return; }
+        if (next > contextTokenBudget) { tight = 0; }
+        contextTokenBudget = next;
+        taskCtx.setWindow(next);
+    };
     if (options.image) {
         if (await cannotSee()) { return `⚠ O modelo ${model} nao le imagens. Carregue um modelo com visao ou descreva em texto o que aparece no print.`; }
         images.set(roundMessages[taskStart], [options.image]);
@@ -886,6 +922,7 @@ export async function runAgentLoop(
     let todos: TodoItem[] = [];
     const todoBlock = (): string => todos.length === 0 ? '' : '## Lista de tarefas (atualize com todo_update ao concluir cada item)\n'
         + todos.map(t => `[${t.status === 'completed' ? 'x' : t.status === 'in_progress' ? '>' : ' '}] ${t.content}`).join('\n');
+    let listIsStale = false;          // reenviada sem mudanca: some ate outra ferramenta rodar
     let stepsSinceTodo = 0;           // alteracoes desde que a lista mudou
     // Plano escrito no texto vira a lista de tarefas. Entra na conversa como uma
     // chamada de todo_update: o modelo ve que ja planejou e nao repete o plano.
@@ -910,7 +947,7 @@ export async function runAgentLoop(
         const facts = factSheet.build();
         roundMessages[0] = {
             role: 'system',
-            content: [baseSystemContent, skillBlock(), facts, taskCtx.block(), todoBlock()].filter(Boolean).join('\n\n'),
+            content: [baseSystem(), skillBlock(), facts, taskCtx.block(), todoBlock()].filter(Boolean).join('\n\n'),
         };
     };
 
@@ -969,13 +1006,15 @@ export async function runAgentLoop(
         (list, intro) => {
             const same = JSON.stringify(list) === JSON.stringify(todos);
             const now = list.find(t => t.status !== 'completed');
+            listIsStale = same && !!now;
+            const how = now && browser && verification.touchedPage && /valid|confer|test|naveg|verific|tela/i.test(now.content) ? ` Para isso chame ${CHECK_PAGE}.` : '';
             todos = list;
             stepsSinceTodo = 0;
             onTodoUpdate(list, intro);
             if (!now) { return '[OK] Todos os itens concluidos.'; }
             return same
-                ? `[SEM MUDANCA] A lista ja estava assim. Nao a reenvie nem releia arquivos: execute agora "${now.content}" com a ferramenta que altera ou testa.`
-                : `[OK] Lista atualizada. Proximo passo: "${now.content}".`;
+                ? `[SEM MUDANCA] A lista ja estava assim. Nao a reenvie nem releia arquivos: execute agora "${now.content}" com a ferramenta que altera ou testa.${how}`
+                : `[OK] Lista atualizada. Proximo passo: "${now.content}".${how}`;
         }, effectiveAutoMode, filesReadThisRound, sessionApprovedCommands,
         sessionApprovedFiles, fileCache, dirCache, counters, onFileTouched, sessionId, contextTokenBudget,
         access, workspaceRoots, options.signSkip ?? null,
@@ -987,7 +1026,8 @@ export async function runAgentLoop(
 
     // ── Reforco do Claude Code / Codex ─────────────────────────────────
     const helper = !chatMode && workspaceRoots.length > 0 ? options.cliHelper : undefined;
-    let helperReady = !!helper;       // some depois de recusado ou sem login
+    let helperReady = !!helper && !cliPaused(helper.cli); // some depois de recusado ou de falhar
+    let onYourOwn = false;            // o CLI falhou e o modelo local ainda nao assumiu
     let commandFailures = 0;          // falhas seguidas de comando
     let rescued = false;
     async function delegate(task: string, cwdArg?: string): Promise<string> {
@@ -1029,8 +1069,12 @@ export async function runAgentLoop(
         }
         const changed = r.files.length > 0 ? `\nArquivos alterados: ${r.files.map(shortPath).join(', ')}` : '\nNenhum arquivo alterado.';
         if (r.error) {
-            if (r.needsLogin) { helperReady = false; }
-            return `[ERROR] ${cli.label}: ${r.needsLogin ? `precisa de login. Avise o usuario para abrir um terminal e rodar "${cli.name}".` : r.error}${changed}`;
+            // Falhou uma vez, sai desta tarefa: o modelo local nao depende dele.
+            helperReady = false;
+            onYourOwn = true;
+            const why = r.limited ? 'limite de uso da conta atingido' : r.needsLogin ? 'precisa de login' : r.error.slice(0, 300);
+            onStatus(`${cli.label} indisponivel (${why.slice(0, 80)}). Seguindo com o modelo local...`);
+            return `[ERROR] ${cli.label} indisponivel: ${why}.${changed}\nIsso nao impede a tarefa. Faca voce mesmo agora, com as suas ferramentas, um arquivo por vez.${r.needsLogin ? ` No fim, avise o usuario para rodar "${cli.name}" em um terminal e entrar na conta.` : ''}`;
         }
         return `${r.text}${changed}${r.files.length > 0 ? '\nConfira com build ou testes antes de concluir.' : ''}`;
     }
@@ -1043,7 +1087,13 @@ export async function runAgentLoop(
         const task = `O agente local nao conseguiu concluir (${why}). Encontre a causa e corrija.${counters.lastErrorSummary ? `\nErro: ${counters.lastErrorSummary}` : ''}${counters.lastErrorFiles.length > 0 ? `\nArquivos: ${counters.lastErrorFiles.join(', ')}` : ''}`;
         const out = await delegate(task);
         onToolResult?.(DELEGATE, { task }, out, !/^\[(ERROR|BLOCKED)/.test(out));
-        if (/^\[(ERROR|BLOCKED)/.test(out)) { return false; }
+        if (/^\[(ERROR|BLOCKED)/.test(out)) {
+            onYourOwn = false; // o modelo nao pediu este reforco: nada a cobrar dele
+            // Parou no meio: o modelo local precisa saber o que ja mudou.
+            const partial = out.match(/\nArquivos alterados: [^\n]+/);
+            if (partial) { roundMessages.push({ role: 'user', content: `[REFORCO INTERROMPIDO] O ${helper!.cli.label} parou no meio.${partial[0]}\nLeia esses arquivos e continue voce mesmo.` }); }
+            return false;
+        }
         roundMessages.push({ role: 'user', content: `[REFORCO DO ${helper!.cli.label}]\n${out}\n\nContinue a tarefa a partir daqui.` });
         commandFailures = 0;
         pendingActionStreak = 0;
@@ -1187,6 +1237,14 @@ export async function runAgentLoop(
         const state = taskCtx.snapshot(userPrompt, roundMessages, taskStart);
         if (state) { rememberLastTask(sessionId, state); }
     };
+    // Contexto base: pedido, lista, fatos e o que ja foi feito. Fica na memoria da
+    // sessao e, se houver, no servidor MCP de memoria.
+    const checkpoint = async (): Promise<void> => {
+        if (chatMode || workspaceRoots.length === 0) { return; }
+        saveTaskState();
+        const text = [taskCtx.snapshot(taskText, roundMessages, taskStart), todoBlock(), factSheet.build()].filter(Boolean).join('\n\n');
+        if (await saveCheckpoint(mcp, workspaceRoots[0], text.slice(0, 6000), signal)) { onStatus('Contexto base salvo no MCP de memoria'); }
+    };
 
     // ── Compactacao ───────────────────────────────────────────────────
     const summarize: Summarizer = async (system, user) => {
@@ -1216,13 +1274,60 @@ export async function runAgentLoop(
         if (done) {
             toolCallSignatures.clear();
             refreshSystemWithFacts();
+            await checkpoint();
         }
         return done;
+    };
+
+    // ── Caber na janela ───────────────────────────────────────────────
+    // O LM Studio corta o meio de um pedido grande demais sem avisar, e o modelo
+    // responde sem ter visto a mensagem do usuario. Por isso o ajuste e ANTES do
+    // envio. Ordem: o que ajuda menos sai primeiro, o pedido do usuario por ultimo.
+    const IMAGE_TOKENS = 1000;
+    const sizeNow = (): number => taskCtx.size(roundMessages) + toolChars;
+    const tighten = (): void => {
+        tight++;
+        onStatus(`Janela do modelo: ${contextTokenBudget} tokens. Reduzindo o contexto para caber...`);
+        const [count, chars] = [[6, 4000], [6, 600], [4, 400], [2, 250]][tight];
+        priorMessages = priorMessages.slice(-count).map(m => ({ ...m, content: trimMiddle(m.content ?? '', chars) }));
+        roundMessages.splice(1, taskStart - 1, ...priorMessages);
+        taskStart = priorMessages.length + 1;
+        measure();
+    };
+    const measure = (): void => {
+        refreshSystemWithFacts();
+        const pictures = roundMessages.reduce((n, m) => n + (images.get(m)?.length ?? 0), 0);
+        toolChars = JSON.stringify(pickTools()).length + pictures * IMAGE_TOKENS * 3;
+    };
+    // Resumir nao bastou: recomeca a conversa so com o contexto base. O pedido e as
+    // mensagens do usuario ficam; lista, fatos e progresso estao no system.
+    const restart = async (): Promise<void> => {
+        onStatus('Limite de contexto atingido. Reiniciando com o contexto base...');
+        await taskCtx.compact(roundMessages, taskStart, toolChars, null, true);
+        while (tight < 3) { tighten(); }
+        const worked = roundMessages.length > taskStart + 1 || !!taskCtx.summary;
+        await checkpoint();
+        if (worked && !chatMode) {
+            const now = todos.find(t => t.status !== 'completed');
+            const last = roundMessages[roundMessages.length - 1];
+            const note = `[CONTEXTO REINICIADO] A conversa foi reduzida ao essencial; o que ja foi feito esta no inicio. Continue a tarefa${now ? ` em "${now.content}"` : ' de onde parou'}, sem refazer.`;
+            if (last.content !== note) { roundMessages.push({ role: 'user', content: note }); }
+        }
+        toolCallSignatures.clear();
+        measure();
+    };
+    const fitContext = async (afterRefusal: boolean): Promise<void> => {
+        measure();
+        while (tight < 3 && taskCtx.isCrowded(taskCtx.size(roundMessages.slice(0, taskStart + 1)) + toolChars)) { tighten(); }
+        if (taskCtx.isFull(roundMessages, toolChars)) { await compactContext(afterRefusal); measure(); }
+        if (taskCtx.isFull(roundMessages, toolChars) || overflowRetries >= 2) { await restart(); }
+        if (taskCtx.isFull(roundMessages, toolChars)) { taskCtx.squeeze(roundMessages, taskStart, toolChars); }
     };
 
     const persistProgressCheckpoint = (reason: string): void => {
         if (!sessionId) { return; }
         saveTaskState();
+        void checkpoint();
         const readList = Array.from(filesReadThisRound)
             .map(p => path.basename(p)).slice(0, 12);
         const parts: string[] = [];
@@ -1410,8 +1515,7 @@ Output a NUMBERED list of 3-7 short steps. STRICT format rules:
     // manda listar a raiz. Só depois de ter visto algo real o modelo planeja.
     const isFirstRound = isFirstRoundOfSession;
     // Pedido dirigido a um servidor MCP nao comeca pelos arquivos do projeto.
-    const targetsMcp = mcpTools.length > 0 && mentionsMcp(userPrompt, mcpTools);
-    if (!chatMode && !hybridActive && isFirstRound && !targetsMcp && !startedWithSkill && !skillTools.includes(CREATE_SKILL) && workspaceRoots.length > 0) {
+    if (!chatMode && !hybridActive && isFirstRound && !(mcpTools.length > 0 && mentionsMcp(userPrompt, mcpTools)) && !startedWithSkill && !skillTools.includes(CREATE_SKILL) && workspaceRoots.length > 0) {
         // Detecta um caminho/arquivo citado no prompt (ex: "src/x.ts").
         const pathMatch = userPrompt.match(/([A-Za-z0-9_\-./]+\.[A-Za-z0-9]{1,8})/);
         // Se o arquivo citado é ALVO de criação ("crie/gere um README.md"), não
@@ -1423,6 +1527,61 @@ Output a NUMBERED list of 3-7 short steps. STRICT format rules:
             : 'Comece agora chamando list_directory na raiz do projeto para ver a estrutura real. Não descreva um plano antes — observe primeiro.';
         roundMessages.push({ role: 'user', content: firstAction });
     }
+
+    const targetsMcp = (): boolean => mcpTools.length > 0 && mentionsMcp(taskText, mcpTools);
+    const helperOffered = (): boolean => helperReady && (wantsHelper(taskText) || todos.length >= 5 || commandFailures >= 2);
+    const pickTools = () => {
+        // In CHAT mode, only expose web_search (and only if the user
+        // explicitly enabled it). All code-editing tools are hidden.
+        const baseTools = enabledTools?.length
+            ? TOOLS.filter(t => enabledTools.includes(t.name))
+            : TOOLS;
+        // Gating de ferramentas por fase: para modelo pequeno, menos opções =
+        // decisão mais fácil. Escondemos run_git a menos que a tarefa o peça
+        // (palavra-chave no prompt) ou o modelo já o tenha usado nesta rodada.
+        // web_search fica SEMPRE visível (liberdade de acesso à internet —
+        // ver CHANGELOG) — era escondido pela mesma lógica, mas a lista de
+        // palavras-chave não cobria pedidos obvios ("GitHub", "subir",
+        // "repositório"), e o modelo, sem a ferramenta de git disponível,
+        // alucinava que tinha feito o push em vez de dizer que não podia. As
+        // ferramentas de edição/leitura ficam sempre visíveis.
+        const gitRelevant = /\b(git|commit|push|pull|branch|merge|stash|diff|checkout|rebase|tag|github|gitlab|bitbucket)\b/i.test(taskText)
+            || /\b(subir?|suba|enviar?|envie|publicar?|publique|mandar?|mande)\b[^.]{0,30}\b(projeto|c[oó]digo|reposit[oó]rio|repo)\b/i.test(taskText)
+            || /\b(criar?|crie)\b[^.]{0,20}\breposit[oó]rio\b/i.test(taskText)
+            || lastToolName === 'run_git';
+        // browser_action (Playwright) so aparece quando a tarefa cita navegador/
+        // teste web — evita empurrar uma tool pesada em toda rodada do modelo
+        // pequeno.
+        const browserRelevant = /\b(navegador|browser|chromium|chrome|safari|webkit|screenshot|clic|click|preench|formul[aá]rio|console do navegador|erro de rede|localhost:\d|test[ae] (a|o|no|na) (p[aá]gina|site|tela|url)|abr[ae] (a|o) (site|url|p[aá]gina))\b/i.test(taskText)
+            || lastToolName === 'browser_action';
+        return chatMode
+            ? baseTools.filter(t => t.name === 'web_search')
+            : [
+                ...baseTools.filter(t =>
+                    (t.name !== 'todo_update' || !listIsStale) &&
+                    (t.name !== 'run_git'      || gitRelevant) &&
+                    (t.name !== 'browser_action' || browserRelevant) &&
+                    // Janela apertada: saem as que quase nunca decidem a tarefa.
+                    (tight < 1 || !t.name.startsWith('memory_')) &&
+                    (tight < 2 || t.name !== 'web_search' || /\b(web|internet|pesquis\w*|google|documenta[cç][aã]o|site)\b/i.test(taskText)) &&
+                    // check_page ja cobre a conferencia, com um decimo do tamanho.
+                    (tight < 2 || t.name !== 'browser_action' || !browser)
+                ),
+                ...(browser && (browserRelevant || verification.touchedPage) ? [CHECK_PAGE_TOOL] : []),
+                ...(tight < 2 || activeSkills.size > 0 || skillTools.includes(CREATE_SKILL) ? skillTools : []),
+                ...(taskCtx.hasArchive ? [RECALL] : []),
+                ...(helperOffered() ? [delegateTool(helper!.cli.label)] : []),
+                ...(tight < 2 || targetsMcp() ? mcpTools.map(t => t.definition) : []),
+              ];
+    };
+
+    // Para conferir pagina estatica o modelo tende a subir um servidor, que fica
+    // aberto e nao mostra nada a ele. check_page abre o arquivo direto.
+    const needlessServer = (name: string, args: Record<string, unknown>): string | null =>
+        name === 'run_command' && browser && verification.staticPage
+        && /\bhttp\.server\b|\b(http-server|live-server)\b|\bnpx (-y |--yes )?serve\b/i.test(String(args.command ?? ''))
+        && !/\b(servidor|server|localhost|sob[ae]r?|sub[ai]r?|rod[ae]r?)\b/i.test(taskText)
+            ? `[NAO EXECUTADO] Nao precisa de servidor. Chame ${CHECK_PAGE} com url "${verification.staticPage}" e, em script, o clique ou preenchimento a testar.` : null;
 
     // Loop externo: permite que o limite de passos seja "rearmado" pela
     // auto-continuação em modo AUTO (handleSoftStop reseta step=0). Sem AUTO,
@@ -1478,57 +1637,17 @@ Output a NUMBERED list of 3-7 short steps. STRICT format rules:
             : 'Pensando...';
         onStatus(thinking);
 
-        // In CHAT mode, only expose web_search (and only if the user
-        // explicitly enabled it). All code-editing tools are hidden.
-        const baseTools = enabledTools?.length
-            ? TOOLS.filter(t => enabledTools.includes(t.name))
-            : TOOLS;
-        // Gating de ferramentas por fase: para modelo pequeno, menos opções =
-        // decisão mais fácil. Escondemos run_git a menos que a tarefa o peça
-        // (palavra-chave no prompt) ou o modelo já o tenha usado nesta rodada.
-        // web_search fica SEMPRE visível (liberdade de acesso à internet —
-        // ver CHANGELOG) — era escondido pela mesma lógica, mas a lista de
-        // palavras-chave não cobria pedidos obvios ("GitHub", "subir",
-        // "repositório"), e o modelo, sem a ferramenta de git disponível,
-        // alucinava que tinha feito o push em vez de dizer que não podia. As
-        // ferramentas de edição/leitura ficam sempre visíveis.
-        const gitRelevant = /\b(git|commit|push|pull|branch|merge|stash|diff|checkout|rebase|tag|github|gitlab|bitbucket)\b/i.test(taskText)
-            || /\b(subir?|suba|enviar?|envie|publicar?|publique|mandar?|mande)\b[^.]{0,30}\b(projeto|c[oó]digo|reposit[oó]rio|repo)\b/i.test(taskText)
-            || /\b(criar?|crie)\b[^.]{0,20}\breposit[oó]rio\b/i.test(taskText)
-            || lastToolName === 'run_git';
-        // browser_action (Playwright) so aparece quando a tarefa cita navegador/
-        // teste web — evita empurrar uma tool pesada em toda rodada do modelo
-        // pequeno.
-        const browserRelevant = /\b(navegador|browser|chromium|chrome|safari|webkit|screenshot|clic|click|preench|formul[aá]rio|console do navegador|erro de rede|localhost:\d|test[ae] (a|o|no|na) (p[aá]gina|site|tela|url)|abr[ae] (a|o) (site|url|p[aá]gina))\b/i.test(taskText)
-            || lastToolName === 'browser_action';
-        const activeTools = chatMode
-            ? baseTools.filter(t => t.name === 'web_search')
-            : [
-                ...baseTools.filter(t =>
-                    (t.name !== 'run_git'      || gitRelevant) &&
-                    (t.name !== 'browser_action' || browserRelevant)
-                ),
-                ...(browser && (browserRelevant || verification.touchedPage) ? [CHECK_PAGE_TOOL] : []),
-                ...skillTools,
-                ...(taskCtx.hasArchive ? [RECALL] : []),
-                ...(helperReady ? [delegateTool(helper!.cli.label)] : []),
-                ...mcpTools.map(t => t.definition),
-              ];
-
-        // Perto do limite da janela, as etapas antigas viram resumo.
-        toolChars = JSON.stringify(activeTools).length;
-        await compactContext(false);
-
-        // Reinjeta os fatos destilados no system ANTES de cada chamada. Mesmo
-        // que a poda acima tenha descartado a leitura bruta de um arquivo, o
-        // fato ("x.ts expõe A, B") continua presente — o modelo não re-lê.
-        if (!chatMode) { refreshSystemWithFacts(); }
+        // Reinjeta os fatos destilados no system e ajusta tudo a janela. Mesmo
+        // que a poda descarte a leitura bruta de um arquivo, o fato ("x.ts expõe
+        // A, B") continua presente — o modelo não re-lê.
+        await fitContext(overflowRetries > 0);
+        const activeTools = pickTools();
 
         // Only stream text to UI when there's a chance this is the final reply.
         // If the model ends up calling a tool instead, onStreamChunk output is
         // discarded — the UI bubble gets cleared before the tool result is shown.
         let streamedSoFar = '';
-        const sentChars = JSON.stringify(roundMessages).length + toolChars;
+        const sentChars = sizeNow();
         const onChunk = onStreamChunk
             ? (text: string) => { streamedSoFar += text; onStreamChunk(text); }
             : undefined;
@@ -1549,16 +1668,20 @@ Output a NUMBERED list of 3-7 short steps. STRICT format rules:
         }
 
         if (result.responseText === '__INFRA_ERROR__') {
-            // Estimativa furou e a janela estourou: compacta e tenta de novo.
-            if (result.errorReason === 'context_too_large' && overflowRetries < 2) {
+            // Estimativa furou: aprende o tamanho real, encolhe e tenta de novo.
+            if (result.errorReason === 'context_too_large' && overflowRetries < 5) {
                 overflowRetries++;
                 if (streamedSoFar) { onStreamChunk?.('\x00DISCARD'); }
-                if (await compactContext(true)) { continue; }
+                contextTokenBudget = taskCtx.overflowed(sentChars, result.overflow?.requested, result.overflow?.window);
+                if (tight < 3) { tighten(); }
+                step--;
+                continue;
             }
             // Falta momentanea de memoria no servidor local, comum com imagem.
             // Nada foi executado neste passo: repetir e seguro.
             if (result.errorReason === 'server_error' && serverFailures < 2) {
                 serverFailures++;
+                checkWindow = true;
                 if (streamedSoFar) { onStreamChunk?.('\x00DISCARD'); }
                 onStatus('O modelo falhou ao responder, tentando de novo...');
                 await new Promise(r => setTimeout(r, serverFailures === 1 ? 1500 : 6000));
@@ -1569,7 +1692,9 @@ Output a NUMBERED list of 3-7 short steps. STRICT format rules:
             // Se o stream ja tinha gerado texto antes de cair, preserva o que
             // veio em vez de descartar — o usuario pode aproveitar a resposta
             // parcial mesmo com erro. A mensagem de diagnostico vai junto.
-            const detail = result.errorDetail || 'Erro ao chamar o modelo.';
+            const detail = result.errorReason === 'context_too_large'
+                ? `Esta tarefa nao cabe na janela do modelo (${contextTokenBudget} tokens), mesmo resumindo a conversa. ${provider === 'lmstudio' ? 'No LM Studio, recarregue o modelo com Context Length de 16384 ou mais.' : 'Carregue o modelo com uma janela maior.'}`
+                : result.errorDetail || 'Erro ao chamar o modelo.';
             if (result.partialText && result.partialText.length > 20) {
                 return `${result.partialText}\n\n---\n\n⚠ ${detail}\n(resposta interrompida apos ${result.partialText.length} chars)`;
             }
@@ -1577,6 +1702,8 @@ Output a NUMBERED list of 3-7 short steps. STRICT format rules:
         }
 
         serverFailures = 0;
+        overflowRetries = 0;
+        if (checkWindow) { await syncWindow(); }
         // Accumulate telemetry
         if (result.usage) {
             totalPromptTokens += result.usage.promptTokens;
@@ -1616,6 +1743,8 @@ Output a NUMBERED list of 3-7 short steps. STRICT format rules:
             result.toolCall = normalizeToolCall(result.toolCall, knownTools);
             const { name, arguments: args } = result.toolCall.function;
             lastToolName = name;
+            if (!READ_ONLY_TOOLS.has(name)) { onYourOwn = false; }
+            if (name !== 'todo_update') { listIsStale = false; }
             // Telemetria: passo que emitiu tool. Registra re-leitura de arquivo
             // (perda de contexto) quando a tool é read_local_file.
             orchMetrics.recordToolStep(toolCallViaEscape);
@@ -1650,7 +1779,7 @@ Output a NUMBERED list of 3-7 short steps. STRICT format rules:
 
             const toolOutput = !handler
                 ? `ERRO: Ferramenta "${name}" nao reconhecida.`
-                : await guardPath(name, args as Record<string, any>)
+                : needlessServer(name, args) ?? await guardPath(name, args as Record<string, any>)
                     ?? await handler(args as Record<string, any>, defaultCwd, step, MAX_AGENT_STEPS);
 
             // run_command já tem seu próprio card de terminal ao vivo
@@ -1664,7 +1793,7 @@ Output a NUMBERED list of 3-7 short steps. STRICT format rules:
                 lastShot = undefined;
             }
 
-            if (name === 'run_command' && !/^\[(?:BLOCKED|PROCESS STARTED)/.test(toolOutput)) {
+            if (name === 'run_command' && !/^\[(?:BLOCKED|PROCESS STARTED|NAO EXECUTADO)/.test(toolOutput)) {
                 verification.commandRan(String((args as any).command || ''), !/^\[(?:FAILED|RUNTIME ERROR)/.test(toolOutput));
             } else if (name === CHECK_PAGE && /^\[TELA/.test(toolOutput)) {
                 verification.pageChecked(toolOutput.startsWith('[TELA OK]'));
@@ -1783,6 +1912,15 @@ Output a NUMBERED list of 3-7 short steps. STRICT format rules:
             if (text && injectedMessages.length > 0) {
                 if (streamedSoFar) { onStreamChunk?.('\x00CLEAR'); }
                 roundMessages.push({ role: 'assistant', content: text });
+                continue;
+            }
+
+            // Encerrou porque o CLI falhou: o trabalho e do modelo local.
+            if (text && onYourOwn) {
+                onYourOwn = false;
+                if (streamedSoFar) { onStreamChunk?.('\x00DISCARD'); }
+                roundMessages.push({ role: 'assistant', content: text });
+                roundMessages.push({ role: 'user', content: 'Voce nao depende do reforco. Execute a tarefa voce mesmo agora, comecando pelo primeiro arquivo, com as suas ferramentas.' });
                 continue;
             }
 
