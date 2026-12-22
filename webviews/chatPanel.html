@@ -370,6 +370,16 @@
         /* ── Tarefas ── */
         .todo-card { border: 1px solid var(--border); border-radius: 9px; width: 100%; margin: 8px 0; padding: 8px 0; }
         .todo-header { padding: 2px 12px 6px; font-weight: 600; line-height: 1.45; }
+        /* Enquanto a tarefa roda, a lista fica presa acima da caixa de mensagem. */
+        #todo-dock:empty { display: none; }
+        #todo-dock .todo-card { margin: 0 0 8px; padding: 4px 0; background: var(--vscode-editorWidget-background, var(--vscode-sideBar-background)); }
+        #todo-dock .todo-header { display: flex; align-items: center; gap: 8px; width: 100%; padding: 4px 12px; background: none; border: none; color: inherit; font: inherit; font-weight: 600; text-align: left; cursor: pointer; }
+        #todo-dock .todo-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .todo-count { color: var(--muted); font-weight: 400; flex-shrink: 0; }
+        .todo-chevron { flex-shrink: 0; color: var(--muted); }
+        #todo-dock .todo-header[aria-expanded="false"] .todo-chevron { transform: rotate(-90deg); }
+        #todo-dock .todo-header[aria-expanded="false"] + .todo-list { display: none; }
+        #todo-dock .todo-list { position: relative; max-height: 30vh; overflow-y: auto; padding-bottom: 4px; }
         .todo-item { display: flex; align-items: center; gap: 8px; padding: 3px 12px; line-height: 1.45; }
         .todo-icon { width: 13px; height: 13px; border-radius: 50%; border: 1.5px dashed var(--muted); flex-shrink: 0; display: flex; align-items: center; justify-content: center; }
         .todo-item.in_progress .todo-icon { border: none; }
@@ -377,7 +387,7 @@
         .todo-text { color: var(--muted); min-width: 0; overflow-wrap: anywhere; }
         .todo-item.in_progress .todo-text { color: var(--vscode-foreground); }
         .todo-spinner { width: 13px; height: 13px; flex-shrink: 0; border: 1.5px solid var(--muted); border-radius: 50%; }
-        .message-bubble.loading .todo-spinner { border-top-color: transparent; animation: spin 0.9s linear infinite; }
+        #todo-dock .todo-spinner { border-top-color: transparent; animation: spin 0.9s linear infinite; }
         @keyframes spin { to { transform: rotate(360deg); } }
 
         /* ── Servidores MCP ── */
@@ -863,6 +873,7 @@
     </div>
 
     <div id="composer">
+        <div id="todo-dock"></div>
         <div id="save-cmd-banner" style="display:none;">
             <span class="mi" style="font-size:14px;color:var(--warn)">bookmark_add</span>
             <span>Prompt longo — salvar como comando para reutilizar?</span>
@@ -2511,41 +2522,47 @@
             return map[ext] || null;
         }
 
-        // Renders or updates the live todo checklist inside the current loading bubble
-        let currentTodoCard = null;
+        // Lista de tarefas da rodada: presa acima da caixa de mensagem enquanto o
+        // agente trabalha; no fim vai para a conversa, junto da resposta.
+        const todoDock = document.getElementById('todo-dock');
+        let todoCollapsed = false;
 
         function renderTodoList(todos, intro) {
             if (!todos || todos.length === 0) { return; }
 
-            // Reuse existing card if present (update in place)
-            if (currentTodoCard && chatContainer.contains(currentTodoCard)) {
-                updateTodoCard(currentTodoCard, todos, intro);
-                return;
+            const atBottom = chatContainer.scrollHeight - chatContainer.scrollTop - chatContainer.clientHeight < 60;
+            let card = todoDock.firstElementChild;
+            if (!card) {
+                // Atualizacao atrasada, com a rodada ja encerrada.
+                if (!chatContainer.querySelector('[data-loading]')) { return; }
+                card = document.createElement('div');
+                card.className = 'todo-card';
+                todoDock.appendChild(card);
             }
-
-            // Find the current loading bubble to attach the card to
-            const loadingBubble = chatContainer.querySelector('[data-loading]');
-            if (!loadingBubble) { return; }
-
-            const card = document.createElement('div');
-            card.className = 'todo-card';
             updateTodoCard(card, todos, intro);
-
-            loadingBubble.insertBefore(card, loadingBubble.querySelector('.activity'));
-            currentTodoCard = card;
-            chatContainer.scrollTop = chatContainer.scrollHeight;
+            // A lista tira altura da conversa: mantem o fim dela a vista.
+            if (atBottom) { chatContainer.scrollTop = chatContainer.scrollHeight; }
         }
 
         function updateTodoCard(card, todos, intro) {
             // A frase de abertura vem so na primeira lista; as seguintes a mantem.
-            const title = intro || card.querySelector('.todo-header')?.textContent;
+            const title = intro || card.querySelector('.todo-title')?.textContent || 'Tarefas';
+            const hadFocus = card.contains(document.activeElement);
+            const scroll = card.querySelector('.todo-list')?.scrollTop || 0;
             card.innerHTML = '';
-            if (title) {
-                const header = document.createElement('div');
-                header.className = 'todo-header';
-                header.textContent = title;
-                card.appendChild(header);
-            }
+            const header = document.createElement('button');
+            header.type = 'button';
+            header.className = 'todo-header';
+            header.title = title;
+            header.setAttribute('aria-expanded', String(!todoCollapsed));
+            header.innerHTML = '<span class="todo-title"></span><span class="todo-count"></span><svg class="ico todo-chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg>';
+            header.querySelector('.todo-title').textContent = title;
+            header.querySelector('.todo-count').textContent = `${todos.filter(t => t.status === 'completed').length}/${todos.length}`;
+            header.addEventListener('click', () => {
+                todoCollapsed = !todoCollapsed;
+                header.setAttribute('aria-expanded', String(!todoCollapsed));
+            });
+            card.appendChild(header);
 
             const list = document.createElement('div');
             list.className = 'todo-list';
@@ -2574,6 +2591,26 @@
             }
 
             card.appendChild(list);
+            if (hadFocus) { header.focus(); }
+            list.scrollTop = scroll;
+            const now = list.querySelector('.in_progress');
+            if (now && (now.offsetTop < list.scrollTop || now.offsetTop + now.offsetHeight > list.scrollTop + list.clientHeight)) {
+                list.scrollTop = now.offsetTop - list.clientHeight / 2;
+            }
+        }
+
+        // Fim da rodada: a lista vira registro, logo acima da resposta final.
+        function releaseTodoCard(tl) {
+            const card = todoDock.firstElementChild;
+            if (!card) { return; }
+            card.remove();
+            if (!tl) { return; }
+            const header = document.createElement('div');
+            header.className = 'todo-header';
+            header.textContent = card.querySelector('.todo-title').textContent;
+            card.querySelector('.todo-header').replaceWith(header);
+            const answers = tl.querySelectorAll(':scope > .tl-response');
+            tl.insertBefore(card, answers[answers.length - 1] || null);
         }
 
         function appendConfirmCommandCard(id, command, cwd, mcpServer, access, helper) {
@@ -3209,6 +3246,7 @@
                 // Limpa o chat e renderiza o historico da sessao
                 const rows = chatContainer.querySelectorAll('.message-row');
                 rows.forEach(r => r.remove());
+                todoDock.replaceChildren();
                 setChatTitle(DEFAULT_TITLE);
                 if (msg.entries && msg.entries.length > 0) {
                     msg.entries.forEach(e => appendMessage(e.content, e.role === 'user' ? 'user' : 'agent', false, null, e.mode || null));
@@ -3218,6 +3256,7 @@
             } else if (msg.command === 'session_started') {
                 const rows = chatContainer.querySelectorAll('.message-row');
                 rows.forEach(r => r.remove());
+                todoDock.replaceChildren();
                 setChatTitle(DEFAULT_TITLE);
                 appendMessage('Ola! Como posso ajudar?', 'agent');
                 sendBtn.disabled = false;
@@ -3351,10 +3390,10 @@
                 if (msg.running) {
                     // Nova execucao: permite falar um preambulo igual ao anterior.
                     _lastPreamble = '';
+                    todoDock.replaceChildren();
                     startActivityClock();
                 }
                 if (!msg.running) {
-                    currentTodoCard = null;
                     stopActivityClock();
                     // Failsafe: ao parar a execucao (stop pelo usuario ou fim
                     // do loop), garante que nenhum item de status fique girando.
@@ -3648,6 +3687,7 @@
                 }
 
                 closeActivity(tl);
+                releaseTodoCard(tl);
                 // Para a animacao da loading bubble mas mantem a timeline visivel no chat
                 if (loadingBubble) {
                     loadingBubble.classList.remove('loading');
@@ -3711,16 +3751,13 @@
         }
 
         // Trecho encerrado: a linha vira o resumo das etapas e sobe para antes
-        // do texto, com a lista de tarefas logo acima da resposta final.
+        // do texto.
         function closeActivity(tl) {
             const activity = activityOf(tl);
             if (!activity) { return; }
             const n = tl.querySelectorAll('.tl-toolcard').length;
             activity.querySelector('.activity-label').textContent = n === 0 ? 'Etapas' : n === 1 ? '1 acao' : `${n} acoes`;
             tl.parentElement.insertBefore(activity, tl);
-            const card = tl.parentElement.querySelector(':scope > .todo-card');
-            const answers = tl.querySelectorAll(':scope > .tl-response');
-            if (card && answers.length > 0) { tl.insertBefore(card, answers[answers.length - 1]); }
         }
 
         // Fecha o trecho atual da resposta para o que vier depois aparecer abaixo
@@ -4473,13 +4510,9 @@
             // Se o agente está rodando, injeta a mensagem na execução em curso
             if (agentRunning) {
                 if (!text) { return; }
-                const todoCard = currentTodoCard; // a lista acompanha a mensagem nova
-                todoCard?.remove();
                 sealTimeline();
                 appendMessage(expanded ? `${expanded.displayLabel} → ${text}` : text, 'user', false, null, chatMode ? 'chat' : null);
                 appendMessage('', 'agent', true, null, chatMode ? 'chat' : null);
-                const activity = activityOf();
-                if (todoCard && activity) { activity.before(todoCard); }
                 updateStatus('Mensagem recebida, entra na proxima etapa...');
                 tickActivity();
                 input.value = '';

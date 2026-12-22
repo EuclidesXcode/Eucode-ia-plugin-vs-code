@@ -36,6 +36,7 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.ANTHROPIC_VERSION = exports.ANTHROPIC_API_BASE = void 0;
 exports.tryParseJsonChunk = tryParseJsonChunk;
 exports.stripSpecialTokens = stripSpecialTokens;
+exports.describeError = describeError;
 exports.classifyApiError = classifyApiError;
 exports.checkConnection = checkConnection;
 exports.detectContextWindow = detectContextWindow;
@@ -112,6 +113,15 @@ function tryParseJsonChunk(raw) {
 const SPECIAL_TOKEN_RE = /<\|(?:im_start|im_end|endoftext|eot_id|end_of_text|begin_of_text|start_header_id|end_header_id|assistant|user|system)\|>/gi;
 function stripSpecialTokens(text) {
     return text.replace(SPECIAL_TOKEN_RE, '').trim();
+}
+// Conexao recusada em "localhost" chega como AggregateError, com a mensagem
+// vazia: o motivo esta em `code` e nos erros internos (IPv6 e IPv4).
+function describeError(error) {
+    if (!(error instanceof Error)) {
+        return String(error);
+    }
+    const e = error;
+    return e.message || e.errors?.map(describeError).join('; ') || e.code || e.name;
 }
 // Maps a raw error message from the HTTP layer into a structured reason.
 // Used by both callAI and callAnthropicAI to produce consistent diagnostics.
@@ -588,7 +598,7 @@ async function callAI(endpoint, authHeaders, messages, tools, model, signal, onC
         if (error instanceof Error && error.message === 'ABORTED') {
             return { responseText: '__ABORTED__' };
         }
-        const rawMessage = error instanceof Error ? error.message : String(error);
+        const rawMessage = describeError(error);
         const { reason, userMessage } = classifyApiError(rawMessage);
         console.error('[API] Falha ao chamar o LLM:', { reason, rawMessage, partialLen: textAcc.length });
         return {
@@ -724,7 +734,7 @@ async function callAnthropicAI(apiKey, messages, tools, model, signal, onChunk, 
         if (error instanceof Error && error.message === 'ABORTED') {
             return { responseText: '__ABORTED__' };
         }
-        const rawMessage = error instanceof Error ? error.message : String(error);
+        const rawMessage = describeError(error);
         const { reason, userMessage } = classifyApiError(rawMessage);
         console.error('[API Anthropic] Falha:', { reason, rawMessage, partialLen: textAcc.length });
         return {

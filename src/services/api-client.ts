@@ -67,6 +67,14 @@ export function stripSpecialTokens(text: string): string {
     return text.replace(SPECIAL_TOKEN_RE, '').trim();
 }
 
+// Conexao recusada em "localhost" chega como AggregateError, com a mensagem
+// vazia: o motivo esta em `code` e nos erros internos (IPv6 e IPv4).
+export function describeError(error: unknown): string {
+    if (!(error instanceof Error)) { return String(error); }
+    const e = error as Error & { code?: string; errors?: unknown[] };
+    return e.message || e.errors?.map(describeError).join('; ') || e.code || e.name;
+}
+
 // Maps a raw error message from the HTTP layer into a structured reason.
 // Used by both callAI and callAnthropicAI to produce consistent diagnostics.
 export function classifyApiError(rawMessage: string): { reason: AIResponse['errorReason']; userMessage: string } {
@@ -530,7 +538,7 @@ export async function callAI(
         if (error instanceof Error && error.message === 'ABORTED') {
             return { responseText: '__ABORTED__' };
         }
-        const rawMessage = error instanceof Error ? error.message : String(error);
+        const rawMessage = describeError(error);
         const { reason, userMessage } = classifyApiError(rawMessage);
         console.error('[API] Falha ao chamar o LLM:', { reason, rawMessage, partialLen: textAcc.length });
         return {
@@ -674,7 +682,7 @@ export async function callAnthropicAI(
         if (error instanceof Error && error.message === 'ABORTED') {
             return { responseText: '__ABORTED__' };
         }
-        const rawMessage = error instanceof Error ? error.message : String(error);
+        const rawMessage = describeError(error);
         const { reason, userMessage } = classifyApiError(rawMessage);
         console.error('[API Anthropic] Falha:', { reason, rawMessage, partialLen: textAcc.length });
         return {

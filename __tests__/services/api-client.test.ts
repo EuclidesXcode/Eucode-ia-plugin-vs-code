@@ -1,5 +1,5 @@
 import * as http from 'http';
-import { resolveModelId } from '../../src/services/api-client';
+import { classifyApiError, describeError, resolveModelId } from '../../src/services/api-client';
 
 // Regression coverage for the bug hit while testing MLX + a local RAG
 // embedding model side by side: mlx_lm.server's /v1/models scans the user's
@@ -49,4 +49,14 @@ describe('resolveModelId', () => {
     const resolved = await resolveModelId(baseUrl, {}, 'mlx-community/some-other-model');
     expect(resolved).toBe('mlx-community/some-other-model');
   });
+});
+
+describe('describeError', () => {
+  it('explica conexao recusada em localhost, que chega sem mensagem', () => {
+    const refused = (ip: string) => new Error(`connect ECONNREFUSED ${ip}:1234`);
+    const e = Object.assign(new Error(''), { code: 'ECONNREFUSED', errors: [refused('::1'), refused('127.0.0.1')] });
+    expect(classifyApiError(describeError(e)).reason).toBe('connection');
+    expect(classifyApiError(describeError(Object.assign(new Error(''), { code: 'ECONNREFUSED' }))).reason).toBe('connection');
+  });
+  it('nunca fica vazio', () => expect(describeError(new Error(''))).toBe('Error'));
 });

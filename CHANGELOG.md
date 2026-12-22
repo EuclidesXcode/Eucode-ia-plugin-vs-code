@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.1.1
+
+- **Checklist fixo embaixo** — a lista de tarefas fica presa logo acima da caixa de mensagem enquanto o agente trabalha, com a contagem do que ja foi feito. Clicar no titulo recolhe a lista. No fim, ela vai para a conversa, junto da resposta
+- **Correcao: erro sem explicacao** — com o LM Studio desligado, o chat mostrava "Erro ao chamar o modelo. Detalhe:" e nada mais. Agora diz que nao conseguiu conectar
+
 ## 1.1.0
 
 - **NOVO: reforco do Claude Code ou do Codex** — se um deles estiver instalado, o agente local entrega a ele as partes pesadas da tarefa, ou pede ajuda sozinho quando um comando falha tres vezes seguidas ou ele trava. O andamento aparece na linha de atividade, e o agente local segue com os comandos e a verificacao
