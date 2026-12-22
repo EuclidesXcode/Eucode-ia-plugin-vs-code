@@ -1,5 +1,6 @@
 import * as vscode from 'vscode';
 import { RagProvider } from '../services/rag-client';
+import type { CliHelperMode, CliName } from '../services/cli-helper';
 
 export type AIProvider = 'lmstudio' | 'anthropic' | 'ollama' | 'mlx';
 export type SupportProvider = 'anthropic' | 'openai' | 'gemini';
@@ -45,6 +46,12 @@ export interface EucodeSettings {
     // the query into a vector before searching. Defaults to the LM Studio host.
     ragEmbedHost: string;
     ragEmbedModel: string;
+    // Claude Code / Codex instalado como reforco (ver services/cli-helper.ts).
+    cliHelperMode: CliHelperMode;
+    cliHelperName: 'any' | CliName;
+    // Assinatura do Eucode nos commits, e onde nao aplicar (pasta ou remote).
+    signCommits: boolean;
+    signCommitsSkip: string;
     hybridEnabled: boolean;
     supportProvider: SupportProvider;
     supportApiKey: string;
@@ -98,6 +105,10 @@ const DEFAULTS: EucodeSettings = {
     ragCollection: 'eucode',
     ragEmbedHost: 'http://localhost:1234',
     ragEmbedModel: '',
+    cliHelperMode: 'ask',
+    cliHelperName: 'any',
+    signCommits: true,
+    signCommitsSkip: '',
     hybridEnabled: false,
     supportProvider: 'anthropic',
     supportApiKey: '',
@@ -136,6 +147,10 @@ const KEYS = {
     ragCollection: 'eucode.ragCollection',
     ragEmbedHost: 'eucode.ragEmbedHost',
     ragEmbedModel: 'eucode.ragEmbedModel',
+    cliHelperMode: 'eucode.cliHelperMode',
+    cliHelperName: 'eucode.cliHelperName',
+    signCommits: 'eucode.signCommits',
+    signCommitsSkip: 'eucode.signCommitsSkip',
     hybridEnabled: 'eucode.hybridEnabled',
     supportProvider: 'eucode.supportProvider',
     supportApiKey: 'eucode.supportApiKey',
@@ -181,6 +196,10 @@ export function loadSettings(context: vscode.ExtensionContext): EucodeSettings {
         ragCollection: context.globalState.get<string>(KEYS.ragCollection) ?? DEFAULTS.ragCollection,
         ragEmbedHost: context.globalState.get<string>(KEYS.ragEmbedHost) ?? DEFAULTS.ragEmbedHost,
         ragEmbedModel: context.globalState.get<string>(KEYS.ragEmbedModel) ?? DEFAULTS.ragEmbedModel,
+        cliHelperMode: context.globalState.get<CliHelperMode>(KEYS.cliHelperMode) ?? DEFAULTS.cliHelperMode,
+        cliHelperName: context.globalState.get<'any' | CliName>(KEYS.cliHelperName) ?? DEFAULTS.cliHelperName,
+        signCommits: context.globalState.get<boolean>(KEYS.signCommits) ?? DEFAULTS.signCommits,
+        signCommitsSkip: context.globalState.get<string>(KEYS.signCommitsSkip) ?? DEFAULTS.signCommitsSkip,
         hybridEnabled: context.globalState.get<boolean>(KEYS.hybridEnabled) ?? DEFAULTS.hybridEnabled,
         supportProvider: context.globalState.get<SupportProvider>(KEYS.supportProvider) ?? DEFAULTS.supportProvider,
         supportApiKey: context.globalState.get<string>(KEYS.supportApiKey) ?? DEFAULTS.supportApiKey,
@@ -220,6 +239,10 @@ export async function saveSettings(context: vscode.ExtensionContext, settings: E
     await context.globalState.update(KEYS.ragCollection, settings.ragCollection.trim());
     await context.globalState.update(KEYS.ragEmbedHost, settings.ragEmbedHost.replace(/\/+$/, ''));
     await context.globalState.update(KEYS.ragEmbedModel, settings.ragEmbedModel.trim());
+    await context.globalState.update(KEYS.cliHelperMode, settings.cliHelperMode);
+    await context.globalState.update(KEYS.cliHelperName, settings.cliHelperName);
+    await context.globalState.update(KEYS.signCommits, settings.signCommits);
+    await context.globalState.update(KEYS.signCommitsSkip, settings.signCommitsSkip.trim());
     await context.globalState.update(KEYS.hybridEnabled, settings.hybridEnabled);
     await context.globalState.update(KEYS.supportProvider, settings.supportProvider);
     await context.globalState.update(KEYS.supportApiKey, settings.supportApiKey);

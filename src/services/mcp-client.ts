@@ -118,7 +118,7 @@ function escapeCmdArg(value: string): string {
     return escapeCmdMeta(escapeCmdMeta(quoted));
 }
 
-function spawnServer(command: string, args: string[], cwd: string, env: NodeJS.ProcessEnv): ChildProcess {
+export function spawnServer(command: string, args: string[], cwd: string, env: NodeJS.ProcessEnv): ChildProcess {
     const base = { cwd, env, stdio: ['pipe', 'pipe', 'pipe'] as ('pipe')[], windowsHide: true };
     if (process.platform !== 'win32') {
         // Grupo proprio, para encerrar tambem os netos (npx → node).
@@ -132,7 +132,7 @@ function spawnServer(command: string, args: string[], cwd: string, env: NodeJS.P
     });
 }
 
-function killTree(child: ChildProcess): void {
+export function killTree(child: ChildProcess): void {
     if (!child.pid || child.exitCode !== null || child.signalCode !== null) { return; }
     if (process.platform === 'win32') {
         spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' })

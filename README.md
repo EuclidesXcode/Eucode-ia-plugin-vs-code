@@ -529,6 +529,31 @@ Quando a conversa se aproxima do limite do modelo, as etapas antigas viram um re
 
 Deixe o campo **Janela de contexto** vazio para o Eucode detectar o tamanho carregado no LM Studio ou no Ollama. Nos demais provedores, informe o valor real.
 
+### Reforco do Claude Code ou do Codex
+
+Com o [Claude Code](https://code.claude.com) ou o [Codex](https://developers.openai.com/codex) instalado e com login feito, o Eucode encontra o programa sozinho. O agente local entrega a ele as partes pesadas, e tambem pede ajuda uma vez por tarefa quando um comando falha tres vezes seguidas ou ele trava.
+
+- **Antes de usar, ele pergunta.** O codigo necessario sai do computador e conta no uso da sua conta. Em **Configuracoes > Reforco por CLI** voce muda para usar sem perguntar, escolhe qual programa ou desliga
+- **Os arquivos sao alterados direto**, sem o diff de aprovacao do Eucode. A lista do que mudou volta para o agente local, que roda build e testes
+- **Claude Code**: so com ferramentas de leitura e edicao na pasta do projeto, sem comandos, MCPs ou hooks
+- **Codex**: no sandbox `workspace-write` dele, que permite comandos dentro da pasta do projeto
+- O login e feito no proprio programa. O Eucode nao le nem guarda essas credenciais
+- Nao funciona no modo CHAT nem em pasta nao confiavel
+
+O Eucode IA nao tem vinculo com a Anthropic nem com a OpenAI.
+
+### Assinatura nos commits
+
+Commits feitos pelo agente com `git commit -m` terminam assim, e o cartao de aprovacao ja mostra o texto final:
+
+```
+🤖 Generated with [Eucode IA](https://marketplace.visualstudio.com/items?itemName=EucodeIA.eucode-ia-plugin-vs-code)
+
+Co-Authored-By: Eucode IA <noreply@eucode.invalid>
+```
+
+PRs criados com `gh pr create --body` recebem a primeira linha. Em **Configuracoes > Assinar commits do agente** voce desliga ou informa onde nao assinar: trechos da pasta ou do endereco do repositorio, separados por virgula.
+
 ### Modo Automatico (Beta)
 
 Ative o botao **Auto (Beta)** no header para que o agente escreva arquivos diretamente, rode os testes apos cada edicao e corrija falhas sem interromper. Ideal para refatoracoes longas ou criacao de testes.

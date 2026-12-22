@@ -325,7 +325,7 @@ function buildMemorySummary(sessionId) {
     }
     if (mem.approvedCommands.length > 0) {
         const isPath = (c) => c.startsWith('path:');
-        const recent = mem.approvedCommands.filter(c => !isPath(c)).slice(-MAX_APPROVED_IN_SUMMARY);
+        const recent = mem.approvedCommands.filter(c => !isPath(c) && !c.startsWith('cli:')).slice(-MAX_APPROVED_IN_SUMMARY);
         if (recent.length > 0) {
             lines.push(`Commands the user already approved for this session: ${recent.join(', ')}`);
         }

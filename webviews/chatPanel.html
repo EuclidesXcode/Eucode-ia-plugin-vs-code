@@ -678,8 +678,35 @@
             </div>
         </div>
         <div class="config-section">
+            <div class="config-label">Reforco por CLI</div>
+            <div class="config-hint" id="config-cli-hint" style="margin-bottom:8px;"></div>
+            <select id="config-cli-mode" class="config-select" aria-label="Quando usar o reforco">
+                <option value="ask">Perguntar antes de usar</option>
+                <option value="auto">Usar sem perguntar</option>
+                <option value="off">Nao usar</option>
+            </select>
+            <select id="config-cli-name" class="config-select" aria-label="Qual CLI usar" style="margin-top:6px;">
+                <option value="any">O que estiver instalado</option>
+                <option value="claude">Claude Code</option>
+                <option value="codex">Codex</option>
+            </select>
+            <div class="config-hint" style="margin-top:6px;">O agente local entrega ao Claude Code ou ao Codex as partes pesadas, ou pede ajuda quando trava. O codigo necessario sai do computador e conta no uso da sua conta. Os arquivos do projeto sao alterados sem mostrar o diff.</div>
+        </div>
+        <div class="config-section">
             <div class="config-label" style="display:flex;align-items:center;justify-content:space-between;">
-                ◆ HYBRID — IA local + IA paga como suporte
+                Assinar commits do agente
+                <label class="switch" style="margin-left:auto">
+                    <input type="checkbox" id="config-sign-commits">
+                    <span class="slider"></span>
+                </label>
+            </div>
+            <div class="config-hint" style="margin:6px 0 8px;">Inclui "Generated with Eucode IA", com o link da loja, e o coautor.</div>
+            <input id="config-sign-skip" class="config-input" type="text" aria-label="Nao assinar em" placeholder="Nao assinar em: ex. minha-empresa, git.empresa.com" spellcheck="false" autocomplete="off">
+            <div class="config-hint">Separe por virgula. Vale para trechos da pasta ou do endereco do repositorio.</div>
+        </div>
+        <div class="config-section">
+            <div class="config-label" style="display:flex;align-items:center;justify-content:space-between;">
+                ◆ HYBRID — IA local + IA paga por API key
                 <label class="switch" style="margin-left:auto">
                     <input type="checkbox" id="config-hybrid-enabled">
                     <span class="slider"></span>
@@ -1787,6 +1814,10 @@
         }
         configRagProvider.addEventListener('change', applyRagProviderUI);
 
+        const configCliMode = document.getElementById('config-cli-mode');
+        const configCliName = document.getElementById('config-cli-name');
+        const configSignCommits = document.getElementById('config-sign-commits');
+        const configSignSkip = document.getElementById('config-sign-skip');
         const configHybridEnabled = document.getElementById('config-hybrid-enabled');
         const configHybridRows = document.getElementById('config-hybrid-rows');
         const configHybridProvider = document.getElementById('config-hybrid-provider');
@@ -2074,6 +2105,13 @@
                 configRagRows.style.display = configRagEnabled.checked ? 'flex' : 'none';
                 applyRagProviderUI();
 
+                configCliMode.value = savedSettings.cliHelperMode || 'ask';
+                configCliName.value = savedSettings.cliHelperName || 'any';
+                document.getElementById('config-cli-hint').textContent = savedSettings.cliDetected?.length
+                    ? `Encontrado nesta maquina: ${savedSettings.cliDetected.join(' e ')}.`
+                    : 'Nenhum encontrado nesta maquina. Instale o Claude Code ou o Codex para usar.';
+                configSignCommits.checked = savedSettings.signCommits !== false;
+                configSignSkip.value = savedSettings.signCommitsSkip || '';
                 configHybridEnabled.checked = !!savedSettings.hybridEnabled;
                 configHybridProvider.value = savedSettings.supportProvider || 'anthropic';
                 configHybridKey.value = '';
@@ -2142,6 +2180,10 @@
                 ragCollection: configRagCollection.value.trim(),
                 ragEmbedHost: configRagEmbedHost.value.trim(),
                 ragEmbedModel: configRagEmbedModel.value.trim(),
+                cliHelperMode: configCliMode.value,
+                cliHelperName: configCliName.value,
+                signCommits: configSignCommits.checked,
+                signCommitsSkip: configSignSkip.value.trim(),
                 hybridEnabled: configHybridEnabled.checked,
                 supportProvider: configHybridProvider.value,
                 supportApiKey: configHybridKey.value.trim(),
@@ -2534,7 +2576,7 @@
             card.appendChild(list);
         }
 
-        function appendConfirmCommandCard(id, command, cwd, mcpServer, access) {
+        function appendConfirmCommandCard(id, command, cwd, mcpServer, access, helper) {
             const row = document.createElement('div');
             row.className = 'message-row agent';
             row.dataset.confirmId = id;
@@ -2567,7 +2609,7 @@
             icon.innerHTML = '<span class="mi" style="font-size:12px">terminal</span>';
             const title = document.createElement('div');
             title.className = 'confirm-card-title';
-            title.textContent = access ? `Permitir ${access.action} fora do projeto?` : mcpServer ? 'Usar ferramenta MCP' : 'Executar comando';
+            title.textContent = helper ? `Usar o ${helper} nesta tarefa?` : access ? `Permitir ${access.action} fora do projeto?` : mcpServer ? 'Usar ferramenta MCP' : 'Executar comando';
             header.appendChild(icon);
             header.appendChild(title);
 
@@ -2577,7 +2619,9 @@
 
             const cwdNote = document.createElement('div');
             cwdNote.className = 'confirm-note';
-            cwdNote.textContent = access
+            cwdNote.textContent = helper
+                ? `O codigo necessario sai do computador e conta no uso da sua conta. O ${helper} altera os arquivos de ${cwd} sem mostrar o diff.`
+                : access
                 ? (access.folder ? `A liberacao de pasta vale nesta conversa para ${access.folder}. Alteracoes em arquivos continuam pedindo aprovacao.` : 'Este arquivo pode conter senhas ou chaves de acesso.')
                 : mcpServer ? `servidor: ${mcpServer}` : `em: ${cwd}`;
 
@@ -3150,7 +3194,7 @@
             } else if (typeof msg.command === 'string' && msg.command.startsWith('skills_')) {
                 handleSkillsMessage(msg);
             } else if (msg.command === 'load_config') {
-                savedSettings = { provider: msg.provider, apiHost: msg.apiHost, apiKey: msg.apiKey || '', model: msg.model || '', enabledTools: msg.enabledTools || ALL_TOOLS.map(t => t.name), ragEnabled: !!msg.ragEnabled, ragProvider: msg.ragProvider || 'chroma', ragEndpoint: msg.ragEndpoint || 'http://localhost:8000', ragCollection: msg.ragCollection || 'eucode', ragEmbedHost: msg.ragEmbedHost || 'http://localhost:1234', ragEmbedModel: msg.ragEmbedModel || '', hybridEnabled: !!msg.hybridEnabled, supportProvider: msg.supportProvider || 'anthropic', supportApiKey: msg.supportApiKey || '', supportModel: msg.supportModel || '', inlineCompletionEnabled: !!msg.inlineCompletionEnabled, fixWithEucodeEnabled: !!msg.fixWithEucodeEnabled, customCommandsScope: msg.customCommandsScope || 'workspace', hybridIntensity: [25,50,75,100].includes(msg.hybridIntensity) ? msg.hybridIntensity : 50, projectIntelEnabled: msg.projectIntelEnabled !== false, contextTokenBudget: (typeof msg.contextTokenBudget === 'number' ? msg.contextTokenBudget : 0), jarvisEnabled: !!msg.jarvisEnabled, jarvisAutoSpeak: msg.jarvisAutoSpeak !== false, jarvisTtsVoice: msg.jarvisTtsVoice || '', jarvisTtsRate: msg.jarvisTtsRate || 1.03, whisperEndpoint: msg.whisperEndpoint || 'http://localhost:1234', whisperModel: msg.whisperModel || 'whisper-1', whisperLanguage: msg.whisperLanguage || 'pt', voiceServerEnabled: !!msg.voiceServerEnabled, voiceServerPort: msg.voiceServerPort || 9876, voiceServerExposeNetwork: !!msg.voiceServerExposeNetwork, micDeviceIndex: msg.micDeviceIndex || '', wakeWordEnabled: !!msg.wakeWordEnabled, wakeWord: msg.wakeWord || 'eucode' };
+                savedSettings = { provider: msg.provider, apiHost: msg.apiHost, apiKey: msg.apiKey || '', model: msg.model || '', enabledTools: msg.enabledTools || ALL_TOOLS.map(t => t.name), ragEnabled: !!msg.ragEnabled, ragProvider: msg.ragProvider || 'chroma', ragEndpoint: msg.ragEndpoint || 'http://localhost:8000', ragCollection: msg.ragCollection || 'eucode', ragEmbedHost: msg.ragEmbedHost || 'http://localhost:1234', ragEmbedModel: msg.ragEmbedModel || '', cliHelperMode: msg.cliHelperMode, cliHelperName: msg.cliHelperName, cliDetected: msg.cliDetected || [], signCommits: msg.signCommits, signCommitsSkip: msg.signCommitsSkip, hybridEnabled: !!msg.hybridEnabled, supportProvider: msg.supportProvider || 'anthropic', supportApiKey: msg.supportApiKey || '', supportModel: msg.supportModel || '', inlineCompletionEnabled: !!msg.inlineCompletionEnabled, fixWithEucodeEnabled: !!msg.fixWithEucodeEnabled, customCommandsScope: msg.customCommandsScope || 'workspace', hybridIntensity: [25,50,75,100].includes(msg.hybridIntensity) ? msg.hybridIntensity : 50, projectIntelEnabled: msg.projectIntelEnabled !== false, contextTokenBudget: (typeof msg.contextTokenBudget === 'number' ? msg.contextTokenBudget : 0), jarvisEnabled: !!msg.jarvisEnabled, jarvisAutoSpeak: msg.jarvisAutoSpeak !== false, jarvisTtsVoice: msg.jarvisTtsVoice || '', jarvisTtsRate: msg.jarvisTtsRate || 1.03, whisperEndpoint: msg.whisperEndpoint || 'http://localhost:1234', whisperModel: msg.whisperModel || 'whisper-1', whisperLanguage: msg.whisperLanguage || 'pt', voiceServerEnabled: !!msg.voiceServerEnabled, voiceServerPort: msg.voiceServerPort || 9876, voiceServerExposeNetwork: !!msg.voiceServerExposeNetwork, micDeviceIndex: msg.micDeviceIndex || '', wakeWordEnabled: !!msg.wakeWordEnabled, wakeWord: msg.wakeWord || 'eucode' };
                 customCommandsScope = savedSettings.customCommandsScope;
                 jlog('load_config recebido | jarvisEnabled =', savedSettings.jarvisEnabled,
                     '| whisperEndpoint =', savedSettings.whisperEndpoint);
@@ -3196,6 +3240,10 @@
                 savedSettings.ragCollection = configRagCollection.value.trim();
                 savedSettings.ragEmbedHost = configRagEmbedHost.value.trim();
                 savedSettings.ragEmbedModel = configRagEmbedModel.value.trim();
+                savedSettings.cliHelperMode = configCliMode.value;
+                savedSettings.cliHelperName = configCliName.value;
+                savedSettings.signCommits = configSignCommits.checked;
+                savedSettings.signCommitsSkip = configSignSkip.value.trim();
                 savedSettings.hybridEnabled = configHybridEnabled.checked;
                 savedSettings.supportProvider = configHybridProvider.value;
                 if (configHybridKey.value.trim()) { savedSettings.supportApiKey = configHybridKey.value.trim(); }
@@ -3251,7 +3299,7 @@
                 renderTodoList(msg.todos, msg.intro);
             } else if (msg.command === 'confirm_command') {
                 clearStatus();
-                appendConfirmCommandCard(msg.id, msg.cmd, msg.cwd, msg.mcpServer, msg.access);
+                appendConfirmCommandCard(msg.id, msg.cmd, msg.cwd, msg.mcpServer, msg.access, msg.helper);
                 speakApprovalPrompt('command', msg.cmd);
             } else if (msg.command === 'voice_approval_listening') {
                 showVoiceApprovalBanner('🎙 Diga "sim" ou "não" para responder…');

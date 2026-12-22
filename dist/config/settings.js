@@ -37,6 +37,10 @@ const DEFAULTS = {
     ragCollection: 'eucode',
     ragEmbedHost: 'http://localhost:1234',
     ragEmbedModel: '',
+    cliHelperMode: 'ask',
+    cliHelperName: 'any',
+    signCommits: true,
+    signCommitsSkip: '',
     hybridEnabled: false,
     supportProvider: 'anthropic',
     supportApiKey: '',
@@ -74,6 +78,10 @@ const KEYS = {
     ragCollection: 'eucode.ragCollection',
     ragEmbedHost: 'eucode.ragEmbedHost',
     ragEmbedModel: 'eucode.ragEmbedModel',
+    cliHelperMode: 'eucode.cliHelperMode',
+    cliHelperName: 'eucode.cliHelperName',
+    signCommits: 'eucode.signCommits',
+    signCommitsSkip: 'eucode.signCommitsSkip',
     hybridEnabled: 'eucode.hybridEnabled',
     supportProvider: 'eucode.supportProvider',
     supportApiKey: 'eucode.supportApiKey',
@@ -117,6 +125,10 @@ function loadSettings(context) {
         ragCollection: context.globalState.get(KEYS.ragCollection) ?? DEFAULTS.ragCollection,
         ragEmbedHost: context.globalState.get(KEYS.ragEmbedHost) ?? DEFAULTS.ragEmbedHost,
         ragEmbedModel: context.globalState.get(KEYS.ragEmbedModel) ?? DEFAULTS.ragEmbedModel,
+        cliHelperMode: context.globalState.get(KEYS.cliHelperMode) ?? DEFAULTS.cliHelperMode,
+        cliHelperName: context.globalState.get(KEYS.cliHelperName) ?? DEFAULTS.cliHelperName,
+        signCommits: context.globalState.get(KEYS.signCommits) ?? DEFAULTS.signCommits,
+        signCommitsSkip: context.globalState.get(KEYS.signCommitsSkip) ?? DEFAULTS.signCommitsSkip,
         hybridEnabled: context.globalState.get(KEYS.hybridEnabled) ?? DEFAULTS.hybridEnabled,
         supportProvider: context.globalState.get(KEYS.supportProvider) ?? DEFAULTS.supportProvider,
         supportApiKey: context.globalState.get(KEYS.supportApiKey) ?? DEFAULTS.supportApiKey,
@@ -155,6 +167,10 @@ async function saveSettings(context, settings) {
     await context.globalState.update(KEYS.ragCollection, settings.ragCollection.trim());
     await context.globalState.update(KEYS.ragEmbedHost, settings.ragEmbedHost.replace(/\/+$/, ''));
     await context.globalState.update(KEYS.ragEmbedModel, settings.ragEmbedModel.trim());
+    await context.globalState.update(KEYS.cliHelperMode, settings.cliHelperMode);
+    await context.globalState.update(KEYS.cliHelperName, settings.cliHelperName);
+    await context.globalState.update(KEYS.signCommits, settings.signCommits);
+    await context.globalState.update(KEYS.signCommitsSkip, settings.signCommitsSkip.trim());
     await context.globalState.update(KEYS.hybridEnabled, settings.hybridEnabled);
     await context.globalState.update(KEYS.supportProvider, settings.supportProvider);
     await context.globalState.update(KEYS.supportApiKey, settings.supportApiKey);

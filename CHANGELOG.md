@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.1.0
+
+- **NOVO: reforco do Claude Code ou do Codex** — se um deles estiver instalado, o agente local entrega a ele as partes pesadas da tarefa, ou pede ajuda sozinho quando um comando falha tres vezes seguidas ou ele trava. O andamento aparece na linha de atividade, e o agente local segue com os comandos e a verificacao
+  - Usa o login que voce ja fez no proprio programa. O Eucode nao le nem guarda essas credenciais
+  - Pergunta antes de usar, porque o codigo necessario sai do computador e conta no uso da sua conta. Em Configuracoes > Reforco por CLI da para usar sem perguntar, escolher qual ou desligar
+- **NOVO: assinatura nos commits do agente** — os commits levam "Generated with Eucode IA", com o link da loja, e o coautor. Os PRs criados com `gh pr create` levam a mesma linha. Da para desligar ou listar pastas e repositorios que ficam sem assinatura
+
 ## 1.0.0
 
 - **NOVO: mensagem no meio da tarefa** — o que voce escreve enquanto o agente trabalha aparece no lugar certo da conversa, e a atividade continua abaixo dela. O agente considera a mensagem na etapa seguinte, junto com o pedido original. Antes ela podia se perder se o modelo ja estivesse escrevendo a resposta final. O botao de enviar tambem fica ativo durante a tarefa
